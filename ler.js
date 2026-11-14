@@ -1,0 +1,105 @@
+// Lê a foto de um cupom fiscal ou os dados de uma reserva com o Claude e devolve JSON.
+// Chamado pelo app em POST /api/ler com {trip, kind: "cupom" | "reserva", image?: {media_type, data}, text?}.
+import Anthropic from "@anthropic-ai/sdk";
+
+const client = new Anthropic(); // usa ANTHROPIC_API_KEY das variáveis de ambiente do Vercel
+
+const MODEL = "claude-opus-5-5";
+const TIPOS_IMAGEM = ["image/jpeg", "image/png", "image/webp"];
+const MAX_IMAGEM_B64 = 5_500_000; // ~4 MB de imagem; o app já reduz as fotos para 2000 px
+
+const PROMPT_CUPOM = `Leia a foto deste cupom fiscal brasileiro (supermercado, NFC-e ou similar) e extraia os itens comprados.
+Responda somente com JSON neste formato:
+{"loja": "Nome curto da loja ou null", "data": "AAAA-MM-DD ou null", "total": 123.45, "itens": [{"nome": "Cerveja lata 350ml x6", "valor": 29.94}]}
+Regras:
+- "valor" é o valor total da linha em reais (quantidade × preço unitário), já com o desconto do item se o cupom mostrar o desconto logo abaixo.
+- Se a quantidade for maior que 1, inclua no nome (ex.: "x6" ou "1,2kg").
+- "total" é o valor final pago (VALOR A PAGAR / TOTAL R$).
+- "loja" é o nome fantasia da loja (ex.: "Supermercado Angeloni"), não o tipo de documento nem o CNPJ.
+- Nomes legíveis, sem códigos de produto, com capitalização normal em português.
+- Se não conseguir ler o valor de uma linha, deixe a linha de fora.`;
+
+function promptReserva() {
+  const ano = new Date().getFullYear();
+  return `Extraia os dados desta hospedagem (anúncio ou confirmação de reserva do Airbnb, Booking ou similar). Responda somente com JSON neste formato:
+{"nome": "nome do anúncio ou null", "endereco": "endereço ou bairro e cidade, ou null", "checkin": "AAAA-MM-DD ou null", "checkin_hora": "HH:MM ou null", "checkout": "AAAA-MM-DD ou null", "checkout_hora": "HH:MM ou null", "hospedes": 5, "total": 2400.00, "anfitriao": "nome ou null", "codigo": "código da reserva ou null", "link": "https://... ou null", "acesso": "instruções de acesso, Wi-Fi ou senha, ou null"}
+"total" é o valor total pago em reais (número). Use null para o que não aparecer. Se o ano não aparecer, use ${ano} ou o próximo ano se a data já passou.`;
+}
+
+// Só lê para viagens que existem, para a chave da API não ser usada por qualquer um na internet.
+async function viagemExiste(trip) {
+  if (typeof trip !== "string" || !/^[A-Za-z0-9]{16,40}$/.test(trip)) return false;
+  const url = process.env.SUPABASE_URL, key = process.env.SUPABASE_ANON_KEY;
+  if (!url || !key) return false;
+  const r = await fetch(`${url}/rest/v1/rpc/rachou_trip_exists`, {
+    method: "POST",
+    headers: { apikey: key, "Content-Type": "application/json" },
+    body: JSON.stringify({ p_trip: trip }),
+  });
+  return r.ok && (await r.json()) === true;
+}
+
+// O Claude responde só com JSON; aceita também JSON dentro de um bloco ``` por segurança.
+function extrairJson(texto) {
+  const tentativas = [texto, texto.match(/```(?:json)?\s*([\s\S]*?)```/)?.[1], texto.slice(texto.indexOf("{"), texto.lastIndexOf("}") + 1)];
+  for (const t of tentativas) {
+    if (!t) continue;
+    try { return JSON.parse(t); } catch {}
+  }
+  return null;
+}
+
+export default async function handler(req, res) {
+  if (req.method !== "POST") return res.status(405).json({ error: "metodo" });
+  if (!process.env.ANTHROPIC_API_KEY) return res.status(503).json({ error: "sem_chave" });
+
+  const { trip, kind, image, text } = req.body || {};
+  if (kind !== "cupom" && kind !== "reserva") return res.status(400).json({ error: "tipo" });
+  if (kind === "cupom" && !image) return res.status(400).json({ error: "imagem" });
+  if (image && (!TIPOS_IMAGEM.includes(image.media_type) || typeof image.data !== "string" || image.data.length > MAX_IMAGEM_B64)) {
+    return res.status(400).json({ error: "imagem" });
+  }
+  if (!(await viagemExiste(trip))) return res.status(403).json({ error: "viagem" });
+
+  const content = [];
+  if (image) content.push({ type: "image", source: { type: "base64", media_type: image.media_type, data: image.data } });
+  let pedido = kind === "cupom" ? PROMPT_CUPOM : promptReserva();
+  if (kind === "reserva") {
+    pedido += typeof text === "string" && text.trim()
+      ? `\n\nTexto da reserva:\n${text.slice(0, 12000)}`
+      : "\n\nA imagem anexada é um print da reserva.";
+  }
+  content.push({ type: "text", text: pedido });
+
+  try {
+    const msg = await client.beta.messages.create({
+      model: MODEL,
+      max_tokens: 16000,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default", // se o modelo recusar por engano, a API tenta de novo em outro modelo
+      output_config: { effort: "low" }, // extração simples: menos raciocínio, resposta mais rápida e barata
+      messages: [{ role: "user", content }],
+    });
+    if (msg.stop_reason === "refusal") return res.status(422).json({ error: "recusado" });
+    const texto = msg.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+    const dados = extrairJson(texto);
+    if (!dados || typeof dados !== "object") return res.status(422).json({ error: "invalid_json" });
+    return res.status(200).json(dados);
+  } catch (err) {
+    if (err instanceof Anthropic.RateLimitError) return res.status(429).json({ error: "limite" });
+    if (err instanceof Anthropic.BadRequestError) {
+      console.error("Claude recusou a requisição:", err.message);
+      return res.status(400).json({ error: "imagem" });
+    }
+    if (err instanceof Anthropic.AuthenticationError) {
+      console.error("Chave da Anthropic inválida");
+      return res.status(503).json({ error: "sem_chave" });
+    }
+    if (err instanceof Anthropic.APIError) {
+      console.error(`Erro da API do Claude ${err.status}:`, err.message);
+      return res.status(502).json({ error: "falhou" });
+    }
+    console.error(err);
+    return res.status(500).json({ error: "falhou" });
+  }
+}
