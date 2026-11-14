@@ -26,8 +26,9 @@ Cada viagem tem um link próprio (`?v=...`) com um código aleatório. **Quem te
 ### 1. Supabase (banco e fotos)
 
 1. Crie uma conta e um projeto em [supabase.com](https://supabase.com) (o plano gratuito basta).
-2. No projeto, abra **SQL Editor → New query**, cole todo o conteúdo de `supabase/schema.sql` e clique em **Run**.
-3. Em **Project Settings → API**, anote a **Project URL** e a chave **anon public**.
+2. No projeto, abra **SQL Editor → New query**, cole todo o conteúdo de `supabase/schema.sql` e clique em **Run**. Depois faça o mesmo com `supabase/02_convites.sql`.
+3. Numa query nova, rode sozinho `select public.rachou_setup_admin();`. O resultado é a **chave de dono**: guarde num gerenciador de senhas. No app, toque em **Sou o dono do app** e cole a chave. Rodar de novo troca a chave e invalida a antiga.
+4. Em **Project Settings → API Keys**, anote a **Project URL** e a chave **publishable**. Se usar outro projeto, troque `SUPABASE_URL` e `SUPABASE_KEY` no topo do script do `index.html`.
 
 ### 2. Chave do Claude (opcional)
 
@@ -65,8 +66,15 @@ vercel dev
 
 Crie um arquivo `.env` com as três variáveis (veja `.env.example`). Ele já está no `.gitignore`.
 
+## Quem pode usar
+
+- **Criar viagem** exige a chave de dono ou um **convite** gerado pelo dono na área do dono. Cada convite tem 10 caracteres aleatórios, vale para uma única viagem e vence em 1 a 30 dias.
+- **Entrar numa viagem** é pelo link dela (`?v=` + 22 caracteres aleatórios), mandado pelo botão **Convidar a turma**.
+- **Tentativas em massa:** 20 códigos errados em 15 minutos travam a criação de viagens por 15 minutos. O mesmo vale para a chave de dono.
+- O banco guarda só o hash das chaves e dos convites, nunca o código em si.
+
 ## Limites da v1
 
-- Sem login: o link da viagem é a chave de acesso. Não compartilhe em público.
+- Sem login por pessoa: o link da viagem é a chave de acesso. Não compartilhe em público.
 - Chaves Pix e fotos ficam visíveis para quem tem o link da viagem.
 - A função `/api/ler` só lê para viagens que existem, mas não tem limite por pessoa. Acompanhe o uso em console.anthropic.com e defina um limite de gasto lá.

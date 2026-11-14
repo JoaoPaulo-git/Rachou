@@ -302,13 +302,15 @@ const safeUrl = u => /^https:\/\/[^\s"'<>]+$/i.test(String(u || '').trim()) ? St
 const LS = {get(k){ try { return localStorage.getItem(k); } catch { return null; } }, set(k, v){ try { localStorage.setItem(k, v); } catch {} }};
 
 /* ---------- estado ---------- */
-const TRIP_ID = new URLSearchParams(location.search).get('v');
+const QS = new URLSearchParams(location.search);
+const TRIP_ID = QS.get('v');
 const S = {
   ready:false, slow:false, sb:null, ai:false, tripId:/^[A-Za-z0-9]{16,40}$/.test(TRIP_ID || '') ? TRIP_ID : null,
   trip:null, expenses:[], payments:[], list:[], stay:null,
   demo:null, tab:'inicio', settleBy:'pessoa', settleView:'detalhe', me:null,
 };
 S.me = S.tripId ? LS.get('rachou-me-' + S.tripId) : null;
+S.inviteCode = (QS.get('convite') || '').replace(/[^A-Za-z0-9-]/g, '').slice(0, 20) || null;
 const IMG_TYPES = 'image/jpeg,image/png,image/webp';
 const photoUrl = path => path && S.sb ? S.sb.storage.from('fotos').getPublicUrl(path).data.publicUrl : null;
 const recentTrips = () => { try { return JSON.parse(LS.get('rachou-viagens') || '[]'); } catch { return []; } };
@@ -604,7 +606,8 @@ function welcome(){
   return `
   <div class="welcome">
     <div class="brand">Rachou</div>
-    ${S.tripId && S.ready ? `<div class="banner"><span>Não encontrei essa viagem. Confira o link com quem te convidou, ou crie uma nova abaixo.</span></div>` : ''}
+    ${S.tripId && S.ready ? `<div class="banner"><span>Não encontrei essa viagem. Confira o link com quem te convidou.</span></div>` : ''}
+    ${S.inviteCode && !S.tripId ? `<div class="banner"><span>Você recebeu um convite! Crie sua viagem no formulário abaixo: o código já está preenchido.</span></div>` : ''}
     <h2>Quem pagou o quê, e quem deve pra quem, sem conta na fila do caixa.</h2>
     <p class="muted">Anexe o cupom do mercado e marque quem consumiu cada item. Divida a hospedagem por pessoa ou por casal. No fim, cada um vê o que deve, a quem, e por qual compra.</p>
     ${recent.length ? `<div class="stack"><div class="eyebrow">Suas viagens neste aparelho</div><div class="trips">${recent.map(t =>
@@ -613,9 +616,42 @@ function welcome(){
       <h3 style="font-size:18px">Criar a viagem</h3>
       <label class="f">Nome da viagem<input class="in" id="w-name" placeholder="Ex.: Praia fim de ano"></label>
       <label class="f">Quem vai (um nome por linha ou separados por vírgula)<textarea class="in" id="w-people" rows="4" placeholder="João&#10;Brenda&#10;Lucas"></textarea></label>
+      ${S.sb && !adminKey() ? `<label class="f">Código de convite<input class="in mono" id="w-code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX" value="${esc(S.inviteCode || '')}"></label>
+        <span class="note">O Rachou é só para convidados. Peça um convite para quem te indicou o app.</span>` : ''}
+      ${S.sb && adminKey() ? `<span class="note">Você está como dono neste aparelho e pode criar viagens sem convite.</span>` : ''}
       <div class="row"><button class="btn primary fit" data-a="create-trip">Criar viagem</button><button class="btn ghost fit" data-a="demo">Ver um exemplo antes</button></div>
     </div>
+    ${S.sb ? ownerPanel() : ''}
   </div>`;
+}
+const adminKey = () => LS.get('rachou-admin') || '';
+function ownerPanel(){
+  if (!S.ownerOpen) return `<button class="link" data-a="owner-open" style="align-self:flex-start;font-size:13px;color:var(--muted)">Sou o dono do app</button>`;
+  if (!adminKey()) return `<div class="card stack">
+    <h3 style="font-size:18px">Área do dono</h3>
+    <label class="f">Chave de dono<input class="in mono" id="a-key" type="password" autocomplete="off" spellcheck="false" placeholder="XXXXXXXX-XXXXXXXX-XXXXXXXX"></label>
+    <div class="row"><button class="btn primary fit" data-a="owner-login">Entrar</button><button class="btn ghost fit" data-a="owner-close">Fechar</button></div>
+    <span class="note">A chave fica guardada só neste aparelho.</span></div>`;
+  const st = i => i.used_at ? '<span class="pill zero">usado</span>' : new Date(i.expires_at) < new Date() ? '<span class="pill neg">vencido</span>' : '<span class="pill pos">ativo</span>';
+  return `<div class="card stack">
+    <h3 style="font-size:18px">Convites</h3>
+    <span class="muted small">Cada convite cria uma única viagem e vence sozinho. Quem entra numa viagem pelo link dela não precisa de convite.</span>
+    <div class="row">
+      <input class="in" id="a-note" placeholder="Para quem? (opcional)" style="flex:2 1 180px">
+      <select class="in" id="a-days" style="flex:1 1 110px" aria-label="Validade"><option value="1">vale 1 dia</option><option value="3">vale 3 dias</option><option value="7" selected>vale 7 dias</option><option value="30">vale 30 dias</option></select>
+      <button class="btn primary fit" data-a="owner-invite">Gerar convite</button>
+    </div>
+    ${S.lastInvite ? `<div class="pixbox"><code>${esc(S.lastInvite.code)}</code>
+      <button class="btn sm primary" data-a="owner-share">Enviar link</button>
+      <button class="btn sm ghost" data-a="copy" data-t="${esc(S.lastInvite.code)}" data-w="Código">Copiar código</button></div>` : ''}
+    ${(S.invites || []).length ? `<div>${S.invites.map(i => `<div class="xfer"><div class="names"><code class="mono">${esc(i.hint)}…</code><span class="t">${esc(i.note || 'sem nome')}</span></div>
+      <span class="muted small">${new Date(i.created_at).toLocaleDateString('pt-BR')}</span>${st(i)}</div>`).join('')}</div>` : ''}
+    <div class="row"><button class="btn ghost fit" data-a="owner-close">Fechar</button><button class="btn ghost fit" data-a="owner-logout" style="color:var(--neg)">Sair deste aparelho</button></div>
+  </div>`;
+}
+async function loadInvites(){
+  const {data:rows} = await S.sb.rpc('rachou_list_invites', {p_key:adminKey()});
+  S.invites = rows || []; render();
 }
 
 /* ----- Início ----- */
@@ -1176,13 +1212,52 @@ document.addEventListener('click', async ev => {
       const name = document.getElementById('w-name').value.trim() || 'Viagem';
       const names = document.getElementById('w-people').value.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
       if (!names.length){ toast('Escreva pelo menos um nome.'); return; }
-      S.tripId = newTripId(); S.trip = null; S.expenses = []; S.payments = []; S.list = []; S.stay = null; S.me = null;
-      history.replaceState(null, '', '?v=' + S.tripId);
-      listen();
-      if (await saveTrip({name, people:names.map((n, i) => ({id:uid(), name:n.slice(0, 40), c:i})), groups:[], circles:[], createdAt:Date.now()})){
-        rememberTrip(S.tripId, name); S.tab = 'turma'; render();
-        toast('Viagem criada. Toque em "Convidar a turma" para mandar o link.');
+      const trip = {name, people:names.map((n, i) => ({id:uid(), name:n.slice(0, 40), c:i})), groups:[], circles:[], createdAt:Date.now()};
+      const id = newTripId();
+      if (S.sb){
+        const auth = adminKey() || document.getElementById('w-code')?.value.trim();
+        if (!auth){ toast('Digite o código de convite.'); document.getElementById('w-code')?.focus(); return; }
+        el.disabled = true;
+        const {data:res, error} = await S.sb.rpc('rachou_create_trip', {p_auth:auth, p_trip:id, p_data:trip});
+        el.disabled = false;
+        if (error || res !== 'ok'){
+          toast(res === 'convite_invalido' ? (adminKey() ? 'A chave de dono deste aparelho não vale mais. Entre de novo na área do dono.' : 'Convite inválido, já usado ou vencido.')
+            : res === 'bloqueado' ? 'Muitas tentativas erradas. Espere 15 minutos e tente de novo.'
+            : 'Não foi possível criar a viagem. Tente de novo.');
+          return;
+        }
       }
+      S.tripId = id; S.trip = trip; S.expenses = []; S.payments = []; S.list = []; S.stay = null; S.me = null; S.inviteCode = null;
+      history.replaceState(null, '', '?v=' + S.tripId);
+      listen(); rememberTrip(S.tripId, name); S.tab = 'turma'; render();
+      toast('Viagem criada. Toque em "Convidar a turma" para mandar o link.');
+      break;
+    }
+    case 'owner-open': S.ownerOpen = true; render(); if (adminKey()) loadInvites(); break;
+    case 'owner-close': S.ownerOpen = false; S.lastInvite = null; render(); break;
+    case 'owner-login': {
+      const k = document.getElementById('a-key').value.trim(); if (!k) return;
+      el.disabled = true;
+      const {data:ok} = await S.sb.rpc('rachou_is_admin', {p_key:k});
+      el.disabled = false;
+      if (!ok){ toast('Chave errada (ou muitas tentativas: espere 15 minutos).'); return; }
+      LS.set('rachou-admin', k); toast('Pronto, você está como dono neste aparelho.'); loadInvites();
+      break;
+    }
+    case 'owner-logout': try { localStorage.removeItem('rachou-admin'); } catch {} S.invites = []; S.lastInvite = null; render(); break;
+    case 'owner-invite': {
+      el.disabled = true;
+      const {data:code} = await S.sb.rpc('rachou_new_invite', {p_key:adminKey(), p_note:document.getElementById('a-note').value.trim() || null, p_days:+document.getElementById('a-days').value});
+      el.disabled = false;
+      if (!code){ toast('Não consegui gerar. Entre de novo com a chave de dono.'); return; }
+      S.lastInvite = {code, url:location.origin + '/?convite=' + code};
+      await loadInvites(); break;
+    }
+    case 'owner-share': {
+      const {code, url} = S.lastInvite || {}; if (!url) return;
+      const text = `Te convidei pro Rachou, o app pra rachar as contas da viagem. Seu convite: ${code}`;
+      if (navigator.share) navigator.share({title:'Convite pro Rachou', text, url}).catch(() => {});
+      else copy(text + '\n' + url, 'Convite');
       break;
     }
     case 'new-exp': openExpense(); break;
