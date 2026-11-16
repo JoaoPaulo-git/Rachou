@@ -26,8 +26,8 @@ Cada viagem tem um link próprio (`?v=...`) com um código aleatório. **Quem te
 ### 1. Supabase (banco e fotos)
 
 1. Crie uma conta e um projeto em [supabase.com](https://supabase.com) (o plano gratuito basta).
-2. No projeto, abra **SQL Editor → New query**, cole todo o conteúdo de `supabase/schema.sql` e clique em **Run**. Depois faça o mesmo com `supabase/02_convites.sql`.
-3. Numa query nova, rode sozinho `select public.rachou_setup_admin();`. O resultado é a **chave de dono**: guarde num gerenciador de senhas. No app, toque em **Sou o dono do app** e cole a chave. Rodar de novo troca a chave e invalida a antiga.
+2. No projeto, abra **SQL Editor → New query**, cole todo o conteúdo de `supabase/schema.sql` e clique em **Run**. Depois faça o mesmo com `supabase/02_convites.sql` e, por último, com `supabase/03_codigo_e_perfis.sql`.
+3. Numa query nova, rode sozinho `select public.rachou_setup_admin();`. O resultado é a **chave de dono**: guarde num gerenciador de senhas. No app, toque em **Sou o organizador** e cole a chave. Rodar de novo troca a chave e invalida a antiga.
 4. Em **Project Settings → API Keys**, anote a **Project URL** e a chave **publishable**. Se usar outro projeto, troque `SUPABASE_URL` e `SUPABASE_KEY` no topo do script do `index.html`.
 
 ### 2. Chave do Claude (opcional)
@@ -68,10 +68,12 @@ Crie um arquivo `.env` com as três variáveis (veja `.env.example`). Ele já es
 
 ## Quem pode usar
 
-- **Criar viagem** exige a chave de dono ou um **convite** gerado pelo dono na área do dono. Cada convite tem 10 caracteres aleatórios, vale para uma única viagem e vence em 1 a 30 dias.
-- **Entrar numa viagem** é pelo link dela (`?v=` + 22 caracteres aleatórios), mandado pelo botão **Convidar a turma**.
-- **Tentativas em massa:** 20 códigos errados em 15 minutos travam a criação de viagens por 15 minutos. O mesmo vale para a chave de dono.
-- O banco guarda só o hash das chaves e dos convites, nunca o código em si.
+- **Só o organizador cria viagens**, na área do organizador (chave de dono). Cada viagem ganha um **código** de 10 caracteres (ex.: `K7M2P-QX9RT`).
+- **Para entrar**, a pessoa abre o app e digita o código, ou abre o link que o organizador mandou (`?codigo=...`). Sem código válido, a página fica parada no campo de código.
+- **Dentro da viagem**, todos lançam despesas, pagamentos e itens do mercado, e cada um personaliza o próprio perfil (foto, apelido, cor, chave Pix, observações).
+- **Pessoas, casais, grupos, nome da viagem e hospedagem** só o organizador muda. O banco recusa se outra pessoa tentar.
+- **Trocar código** faz o código antigo parar de funcionar. Quem já entrou continua dentro.
+- **Tentativas em massa:** 20 códigos errados em 15 minutos travam a entrada por código por 15 minutos. O mesmo vale para a chave de dono.
 
 ## Limites da v1
 
