@@ -1,0 +1,15 @@
+{
+  "name": "Rachou",
+  "short_name": "Rachou",
+  "description": "Racha as contas da viagem com a turma.",
+  "lang": "pt-BR",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F2F5F8",
+  "theme_color": "#1D5BD6",
+  "icons": [
+    { "src": "/assets/icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "/assets/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/assets/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

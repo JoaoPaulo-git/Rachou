@@ -1,6 +1,8 @@
 // Lê a foto de um cupom fiscal ou os dados de uma reserva com o Claude e devolve JSON.
-// Chamado pelo app em POST /api/ler com {trip, kind: "cupom" | "reserva", image?: {media_type, data}, text?}.
+// Chamado pelo app em POST /api/ler com {trip, kind: "cupom" | "reserva", image?: {media_type, data}, text?}
+// e o cabeçalho Authorization: Bearer <token da sessão do Supabase>.
 import Anthropic from "@anthropic-ai/sdk";
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./_supabase.js";
 
 const client = new Anthropic(); // usa ANTHROPIC_API_KEY das variáveis de ambiente do Vercel
 
@@ -26,14 +28,15 @@ function promptReserva() {
 "total" é o valor total pago em reais (número). Use null para o que não aparecer. Se o ano não aparecer, use ${ano} ou o próximo ano se a data já passou.`;
 }
 
-// Só lê para viagens que existem, para a chave da API não ser usada por qualquer um na internet.
-async function viagemExiste(trip) {
+// Só lê para quem está logado e participa da viagem, para a chave da API não ser usada por qualquer um.
+// Confere chamando rachou_membro no Supabase com o token da própria pessoa.
+async function membroDaViagem(trip, authHeader) {
   if (typeof trip !== "string" || !/^[A-Za-z0-9]{16,40}$/.test(trip)) return false;
-  const url = process.env.SUPABASE_URL, key = process.env.SUPABASE_ANON_KEY;
-  if (!url || !key) return false;
-  const r = await fetch(`${url}/rest/v1/rpc/rachou_trip_exists`, {
+  const token = /^Bearer\s+(\S+)$/i.exec(authHeader || "")?.[1];
+  if (!token) return false;
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/rachou_membro`, {
     method: "POST",
-    headers: { apikey: key, "Content-Type": "application/json" },
+    headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ p_trip: trip }),
   });
   return r.ok && (await r.json()) === true;
@@ -59,7 +62,7 @@ export default async function handler(req, res) {
   if (image && (!TIPOS_IMAGEM.includes(image.media_type) || typeof image.data !== "string" || image.data.length > MAX_IMAGEM_B64)) {
     return res.status(400).json({ error: "imagem" });
   }
-  if (!(await viagemExiste(trip))) return res.status(403).json({ error: "viagem" });
+  if (!(await membroDaViagem(trip, req.headers.authorization))) return res.status(403).json({ error: "viagem" });
 
   const content = [];
   if (image) content.push({ type: "image", source: { type: "base64", media_type: image.media_type, data: image.data } });

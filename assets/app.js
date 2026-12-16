@@ -25,30 +25,24 @@ const fmtDay = iso => iso ? dt(iso).toLocaleDateString('pt-BR', {weekday:'short'
 const fmtShort = iso => iso ? dt(iso).toLocaleDateString('pt-BR', {day:'2-digit', month:'short'}) : '';
 const daysBetween = (a, b) => Math.round((dt(b) - dt(a)) / 86400000);
 const nice = s => String(s || '').replace(/(^|\s)(\p{Ll})/gu, (m, a, b) => a + b.toUpperCase());
+const tripTitle = s => { s = String(s || '').trim(); return s ? s[0].toUpperCase() + s.slice(1) : ''; };   // nome da viagem: só a primeira letra
 const initials = name => { const w = String(name || '?').trim().split(/\s+/); return ((w[0]?.[0] || '?') + (w[1]?.[0] || '')).toUpperCase(); };
 const safeUrl = u => /^https:\/\/[^\s"'<>]+$/i.test(String(u || '').trim()) ? String(u).trim() : null;
 const LS = {get(k){ try { return localStorage.getItem(k); } catch { return null; } }, set(k, v){ try { localStorage.setItem(k, v); } catch {} }};
 
 /* ---------- estado ---------- */
 const QS = new URLSearchParams(location.search);
-const TRIP_ID = QS.get('v');
+const validTrip = id => /^[A-Za-z0-9]{16,40}$/.test(id || '') ? id : null;
 const S = {
-  ready:false, slow:false, sb:null, ai:false, tripId:/^[A-Za-z0-9]{16,40}$/.test(TRIP_ID || '') ? TRIP_ID : null,
-  trip:null, expenses:[], payments:[], list:[], stay:null, perfis:{},
+  booted:false, sb:null, ai:false, google:false,
+  user:null, authKey:null, auth:{mode:'entrar', nome:'', email:'', senha:''},
+  trips:null, tripId:validTrip(QS.get('v')), noAccess:false, slow:false,
+  trip:null, expenses:[], payments:[], list:[], stay:null, perfis:{}, members:[], role:null,
   demo:null, tab:'inicio', settleBy:'pessoa', settleView:'detalhe', me:null,
 };
-S.me = S.tripId ? LS.get('rachou-me-' + S.tripId) : null;
-S.joinCode = (QS.get('codigo') || '').replace(/[^A-Za-z0-9-]/g, '').slice(0, 20) || null;
-const adminKey = () => LS.get('rachou-admin') || '';
-const isAdmin = () => !!adminKey() && !S.demo;
 const IMG_TYPES = 'image/jpeg,image/png,image/webp';
 const photoUrl = path => path && S.sb ? S.sb.storage.from('fotos').getPublicUrl(path).data.publicUrl : null;
-const recentTrips = () => { try { return JSON.parse(LS.get('rachou-viagens') || '[]'); } catch { return []; } };
-function rememberTrip(id, name){
-  const list = recentTrips().filter(t => t.id !== id);
-  list.unshift({id, name:name || 'Viagem', at:Date.now()});
-  LS.set('rachou-viagens', JSON.stringify(list.slice(0, 20)));
-}
+const SHEETS = {};       // folhas extras registradas em conta.js
 let ED = null;           // folha aberta: {kind:'exp'|'pay'|'stay', ...}
 const data = () => S.demo || S;
 
@@ -180,22 +174,19 @@ function simplified(by){
 const KEY = {despesas:'expenses', pagamentos:'payments', mercado:'list'};
 const SINGLE = {viagem:'trip', hospedagem:'stay'};
 // Aplica a mudança na tela na hora e grava no Supabase em seguida; se falhar, recarrega do servidor.
-// A viagem (nome, pessoas, casais, grupos) e a hospedagem só o dono grava, com a chave de dono.
-const ADMIN_COLS = ['viagem', 'hospedagem'];
 async function write(rpc, args, localFn){
   localFn(); render();
   if (S.demo || !S.sb || !S.tripId) return true;
   const {data:res, error} = await S.sb.rpc(rpc, {p_trip:S.tripId, ...args});
   if (error || res === false){
-    toast(res === false ? 'Só o dono da viagem pode mudar isso.' : 'Não foi possível salvar. Confira a conexão e tente de novo.');
+    toast(res === false ? 'Você não participa mais desta viagem.' : 'Não foi possível salvar. Confira a conexão e tente de novo.');
     await loadAll(); return false;
   }
   ping();
   return true;
 }
 function put(col, id, body){
-  const admin = ADMIN_COLS.includes(col);
-  return write(admin ? 'rachou_put_admin' : 'rachou_put', {...(admin ? {p_key:adminKey()} : {}), p_col:col, p_id:id, p_data:body}, () => {
+  return write('rachou_put', {p_col:col, p_id:id, p_data:body}, () => {
     const d = data();
     if (SINGLE[col]) d[SINGLE[col]] = body;
     else if (col === 'perfis') d.perfis = {...d.perfis, [id]:body};
@@ -203,23 +194,31 @@ function put(col, id, body){
   });
 }
 function del(col, id){
-  const admin = ADMIN_COLS.includes(col);
-  return write(admin ? 'rachou_del_admin' : 'rachou_del', {...(admin ? {p_key:adminKey()} : {}), p_col:col, p_id:id}, () => {
+  return write('rachou_del', {p_col:col, p_id:id}, () => {
     const d = data();
     if (SINGLE[col]) d[SINGLE[col]] = null; else d[KEY[col]] = d[KEY[col]].filter(x => x.id !== id);
   });
 }
 async function loadAll(){
-  if (!S.sb || !S.tripId) return;
-  const {data:rows, error} = await S.sb.rpc('rachou_list', {p_trip:S.tripId});
-  if (error){ S.err = error.message; S.ready = true; render(); return; }
+  if (!S.sb || !S.tripId || !S.user) return;
+  const id = S.tripId;
+  const [L, M] = await Promise.all([S.sb.rpc('rachou_list', {p_trip:id}), S.sb.rpc('rachou_membros', {p_trip:id})]);
+  if (S.tripId !== id) return;                       // trocou de viagem enquanto carregava
+  if (L.error || M.error){
+    if ([L.error, M.error].some(e => e?.code === '42501')) S.noAccess = true;
+    else S.loadErr = true;
+    render(); return;
+  }
+  const rows = L.data || [];
   const by = c => rows.filter(r => r.col === c).map(r => ({id:r.id, ...r.data}));
   S.trip = rows.find(r => r.col === 'viagem')?.data || null;
   S.stay = rows.find(r => r.col === 'hospedagem')?.data || null;
   S.expenses = by('despesas'); S.payments = by('pagamentos'); S.list = by('mercado');
   S.perfis = Object.fromEntries(by('perfis').map(({id, ...p}) => [id, p]));
-  S.ready = true; S.slow = false;
-  if (S.trip) rememberTrip(S.tripId, S.trip.name);
+  S.members = M.data || [];
+  const mine = S.members.find(m => m.eu);
+  S.me = mine?.pessoa_id || null; S.role = mine?.papel || null;
+  S.slow = false; S.loadErr = false;
   render();
 }
 // Avisa quem está com a viagem aberta que algo mudou (Supabase Realtime, canal da viagem).
@@ -237,9 +236,11 @@ async function blobToB64(blob){
 }
 // Leitura de cupom ou reserva: a função /api/ler chama o Claude no servidor.
 async function lerIA(kind, {image, text, signal}){
-  const body = {trip:S.tripId || 'demo', kind, text:text || undefined};
+  const body = {trip:S.tripId, kind, text:text || undefined};
   if (image) body.image = {media_type:image.type || 'image/jpeg', data:await blobToB64(image)};
-  const r = await fetch('/api/ler', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body), signal});
+  const {data:{session}} = await S.sb.auth.getSession();
+  const r = await fetch('/api/ler', {method:'POST', signal, body:JSON.stringify(body),
+    headers:{'content-type':'application/json', authorization:'Bearer ' + (session?.access_token || '')}});
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw {code:j.error || 'falhou'};
   return j;
@@ -302,6 +303,8 @@ const I = {
   mercado:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h2l2.4 11h10.2L20 7H6.2"/><circle cx="9" cy="19.5" r="1.4"/><circle cx="17" cy="19.5" r="1.4"/></svg>',
   turma:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.6"/><path d="M16 14.2c2.8.3 5 2.7 5 5.8"/></svg>',
   house:'<svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg>',
+  back:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
+  invite:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6.5 6.5-6.5s6.5 2.9 6.5 6.5"/><path d="M19 8v6M16 11h6"/></svg>',
   ok:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>',
 };
 
@@ -310,6 +313,9 @@ function render(){
   sharesCache.clear();
   const app = document.getElementById('app');
   const ae = document.activeElement, keep = ae && app.contains(ae) && ae.id ? {id:ae.id, v:ae.value, s:ae.selectionStart, e:ae.selectionEnd} : null;
+  const screen = screenName();
+  document.body.dataset.screen = screen;
+  app.className = screen === 'trip' ? 'wrap' : '';
   app.innerHTML = view();
   renderNav();
   if (keep){ const el = document.getElementById(keep.id); if (el){ el.value = keep.v; el.focus(); try { el.setSelectionRange(keep.s, keep.e); } catch {} } }
@@ -317,7 +323,7 @@ function render(){
 }
 function renderNav(){
   const nav = document.getElementById('nav');
-  if (!data().trip){ nav.innerHTML = ''; return; }
+  if (screenName() !== 'trip'){ nav.innerHTML = ''; return; }
   const pend = data().list.filter(x => !x.done).length;
   const tabs = [['inicio','Início'],['contas','Contas'],['acertos','Acertos'],['mercado','Mercado'],['turma','Turma']];
   nav.innerHTML = `<nav class="bnav" aria-label="Seções"><div class="in">${tabs.map(([k, l]) =>
@@ -325,97 +331,29 @@ function renderNav(){
     ${S.tab === 'inicio' || S.tab === 'contas' ? `<button class="fab" data-a="new-exp"><b>+</b> Nova despesa</button>` : ''}`;
 }
 
+// Telas: login (auth), "Minhas viagens" (home) e a viagem aberta (trip). Login e home ficam em conta.js.
+function screenName(){
+  if (S.demo) return 'trip';
+  if (!S.booted) return 'splash';
+  if (S.recovery || !S.user) return 'auth';
+  if (!S.tripId) return 'home';
+  return S.trip && !S.noAccess ? 'trip' : 'loading';
+}
 function view(){
-  if (!S.ready && !S.demo)
-    return `<div class="top"><h1 class="brand big">Rachou</h1></div><div class="empty">${S.slow ? 'Não consegui carregar os dados ainda. Verifique sua conexão; a página continua tentando.' : 'Carregando a conta da viagem…'}</div>`;
+  const sc = screenName();
+  if (sc === 'splash') return splashView();
+  if (sc === 'auth') return authView();
+  if (sc === 'home') return homeView();
+  if (sc === 'loading') return tripLoadingView();
   const d = data();
-  if (!d.trip) return welcome();
   return `
-  <div class="top"><div><a class="brand" href="/" style="text-decoration:none">Rachou</a><h1>${esc(nice(d.trip.name) || 'Viagem')}</h1></div>
-    <div class="topacts">${isAdmin() ? `<button class="btn sm soft" data-a="invite">Compartilhar código</button>` : ''}
+  <div class="top"><div><button class="back" data-a="${S.demo ? 'exit-demo' : 'home'}">${I.back}${S.demo ? 'Sair do exemplo' : 'Minhas viagens'}</button>
+      <h1>${esc(tripTitle(d.trip.name) || 'Viagem')}</h1></div>
+    <div class="topacts">${S.demo ? '' : `<button class="btn sm soft" data-a="invite">${I.invite}Convidar</button>`}
     ${me() ? `<button class="mebtn" data-a="profile" aria-label="Meu perfil">${av(me())}<span>${esc(pname(me()))}</span></button>`
-      : `<label class="me">Quem é você?<select id="me-sel"><option value="">escolher</option>${people().map(p => `<option value="${esc(p.id)}">${esc(pname(p.id))}</option>`).join('')}</select></label>`}</div></div>
+      : `<button class="btn sm" data-a="who">Quem é você?</button>`}</div></div>
   ${S.demo ? `<div class="banner"><span>Isto é um exemplo. Mexa à vontade: nada aqui é salvo.</span><button data-a="exit-demo">Sair do exemplo</button></div>` : ''}
-  ${!S.demo && !S.sb ? `<div class="banner"><span>O Supabase não está configurado: os dados somem ao fechar a página. Veja o README.</span></div>` : ''}
   ${({inicio, contas, acertos, mercado, turma})[S.tab]()}`;
-}
-
-// Página inicial: só entra quem tem o código da viagem (o dono cria a viagem e manda o código).
-function welcome(){
-  const recent = recentTrips().filter(t => t.id !== S.tripId);
-  return `
-  <div class="welcome">
-    <div class="brand">Rachou</div>
-    ${S.tripId && S.ready ? `<div class="banner"><span>Esse link de viagem não vale mais. Peça o código para quem organizou a viagem.</span></div>` : ''}
-    <div class="card stack joincard">
-      <h2>Entrar na viagem</h2>
-      <p class="muted" style="margin:0">Digite o código que o organizador te mandou.</p>
-      <input class="in mono codein" id="j-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="11"
-        placeholder="XXXXX-XXXXX" aria-label="Código da viagem" value="${esc(S.joinCode || '')}">
-      ${S.joinErr ? `<span class="err">${esc(S.joinErr)}</span>` : ''}
-      <button class="btn primary" data-a="join" ${S.joining ? 'disabled' : ''}>${S.joining ? 'Procurando…' : 'Entrar'}</button>
-    </div>
-    ${recent.length ? `<div class="stack"><div class="eyebrow">Suas viagens neste aparelho</div><div class="trips">${recent.map(t =>
-      `<a href="?v=${encodeURIComponent(t.id)}"><span>${esc(nice(t.name))}</span><span class="muted small">abrir →</span></a>`).join('')}</div></div>` : ''}
-    <div class="row">
-      <button class="link fit" data-a="demo" style="font-size:13px">Ver um exemplo do app</button>
-      ${S.sb ? `<button class="link fit" data-a="owner-open" style="font-size:13px;color:var(--muted)">Sou o organizador</button>` : ''}
-    </div>
-    ${S.sb && S.ownerOpen ? ownerPanel() : ''}
-  </div>`;
-}
-function ownerPanel(){
-  if (!adminKey()) return `<div class="card stack">
-    <h3 style="font-size:18px">Área do organizador</h3>
-    <label class="f">Chave de dono<input class="in mono" id="a-key" type="password" autocomplete="off" spellcheck="false" placeholder="XXXXXXXX-XXXXXXXX-XXXXXXXX"></label>
-    <div class="row"><button class="btn primary fit" data-a="owner-login">Entrar</button><button class="btn ghost fit" data-a="owner-close">Fechar</button></div>
-    <span class="note">A chave fica guardada só neste aparelho.</span></div>`;
-  return `<div class="card stack">
-    <h3 style="font-size:18px">Nova viagem</h3>
-    <label class="f">Nome da viagem<input class="in" id="w-name" placeholder="Ex.: Praia fim de ano"></label>
-    <label class="f">Quem vai (um nome por linha ou separados por vírgula)<textarea class="in" id="w-people" rows="4" placeholder="João&#10;Brenda&#10;Lucas"></textarea></label>
-    <div class="row"><button class="btn primary fit" data-a="create-trip">Criar viagem</button></div>
-  </div>
-  <div class="card stack">
-    <h3 style="font-size:18px">Suas viagens</h3>
-    ${(S.adminTrips || []).length ? `<div>${S.adminTrips.map(t => `<div class="xfer">
-      <div class="names" style="flex-direction:column;align-items:flex-start;gap:2px"><span class="t">${esc(nice(t.name) || 'Viagem')}</span><code class="mono small">${esc(fmtCode(t.join_code))}</code></div>
-      <a class="btn sm" href="?v=${encodeURIComponent(t.trip_id)}">Abrir</a>
-      <button class="btn sm soft" data-a="share-code" data-trip="${esc(t.trip_id)}">Enviar código</button>
-      <button class="btn sm ghost" data-a="new-code" data-trip="${esc(t.trip_id)}">Trocar código</button></div>`).join('')}</div>`
-      : `<span class="muted">Nenhuma viagem ainda.</span>`}
-    <span class="note">"Trocar código" faz o código antigo parar de funcionar. Quem já entrou continua dentro.</span>
-    <div class="row"><button class="btn ghost fit" data-a="owner-close">Fechar</button><button class="btn ghost fit" data-a="owner-logout" style="color:var(--neg)">Sair deste aparelho</button></div>
-  </div>`;
-}
-const fmtCode = c => c && c.length === 10 ? c.slice(0, 5) + '-' + c.slice(5) : (c || '');
-async function loadAdminTrips(){
-  if (!S.sb || !adminKey()) return;
-  const {data:rows} = await S.sb.rpc('rachou_admin_trips', {p_key:adminKey()});
-  S.adminTrips = rows || []; render();
-}
-function shareCode(tripId){
-  const t = (S.adminTrips || []).find(x => x.trip_id === tripId);
-  if (!t){ toast('Abra a área do organizador e tente de novo.'); return; }
-  const code = fmtCode(t.join_code), url = location.origin + '/?codigo=' + code;
-  const text = `Entra na viagem "${nice(t.name)}" no Rachou. Código: ${code}`;
-  if (navigator.share) navigator.share({title:'Rachou · ' + nice(t.name), text, url}).catch(() => {});
-  else copy(text + '\n' + url, 'Código da viagem');
-}
-async function joinTrip(raw){
-  const code = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  S.joinCode = fmtCode(code) || code;   // mantém o que a pessoa digitou se der erro
-  if (code.length !== 10){ S.joinErr = 'O código tem 10 letras e números, no formato XXXXX-XXXXX.'; render(); return; }
-  if (!S.sb){ S.joinErr = 'O app não está conectado ao banco de dados.'; render(); return; }
-  S.joining = true; S.joinErr = null; render();
-  const {data:trip, error} = await S.sb.rpc('rachou_join', {p_code:code});
-  S.joining = false;
-  if (error || !trip){ S.joinErr = 'Código não encontrado. Confira com quem te mandou.'; render(); return; }
-  if (trip === 'bloqueado'){ S.joinErr = 'Muitas tentativas erradas. Espere 15 minutos e tente de novo.'; render(); return; }
-  S.tripId = trip; S.joinCode = null; S.ready = false; S.tab = 'inicio';
-  S.me = LS.get('rachou-me-' + trip);
-  history.replaceState(null, '', '?v=' + trip);
-  render(); await loadAll(); listen();
 }
 
 /* ----- Início ----- */
@@ -453,11 +391,10 @@ function meCard(m){
   </div></div>`;
 }
 function stayCard(){
-  const s = data().stay, adm = isAdmin() || S.demo;
-  if (!s) return adm ? `<div class="staynew"><div class="eyebrow">Hospedagem</div><b style="font-size:17px">Onde vocês vão ficar?</b>
+  const s = data().stay;
+  if (!s) return `<div class="staynew"><div class="eyebrow">Hospedagem</div><b style="font-size:17px">Onde vocês vão ficar?</b>
     <span class="muted small">Coloque o link do Airbnb, datas, endereço, check-in e valor. Todo mundo da viagem vê aqui.</span>
-    <div><button class="btn primary" data-a="stay-edit">Adicionar hospedagem</button></div></div>`
-    : `<div class="staynew"><div class="eyebrow">Hospedagem</div><span class="muted">O organizador ainda não colocou a hospedagem.</span></div>`;
+    <div><button class="btn primary" data-a="stay-edit">Adicionar hospedagem</button></div></div>`;
   const t = today(), url = safeUrl(s.url);
   let when = '';
   if (s.checkin){
@@ -488,7 +425,7 @@ function stayCard(){
       <div class="row" style="margin-top:4px">
         ${url ? `<a class="btn primary fit" href="${esc(url)}" target="_blank" rel="noopener">Abrir no Airbnb</a>` : ''}
         ${s.total && !launched ? `<button class="btn soft fit" data-a="stay-expense">Lançar como despesa</button>` : ''}
-        ${adm ? `<button class="btn ghost fit" data-a="stay-edit">Editar</button>` : ""}
+        <button class="btn ghost fit" data-a="stay-edit">Editar</button>
       </div>
     </div></div>`;
 }
@@ -580,7 +517,6 @@ function pairCard(p, i, detail, label, avk){
     </div></details>` : ''}
   </div>`;
 }
-let lastPairs = [];
 
 /* ----- Mercado ----- */
 function mercado(){
@@ -610,9 +546,9 @@ function mercado(){
 }
 
 /* ----- Turma ----- */
-// Perfil: cada um edita o seu. Pessoas, casais, grupos e nome da viagem: só o organizador.
+// Todo mundo da viagem organiza pessoas, casais, grupos e hospedagem; o perfil cada um edita o seu.
 function turma(){
-  const t = data().trip, used = usedIds(), adm = isAdmin() || S.demo, m = me();
+  const t = data().trip, used = usedIds(), m = me(), owner = S.role === 'dono';
   const free = t.people.filter(p => !groupOf(p.id));
   return `
   <div class="section"><header><h2>Seu perfil</h2></header>
@@ -621,21 +557,24 @@ function turma(){
           <div class="muted small">${pixOf(m) ? 'Chave Pix cadastrada' : 'Sem chave Pix ainda'}</div></div>
         <button class="btn soft fit" data-a="profile">Personalizar</button></div>`
       : `<div class="card stack"><b>Quem é você nesta viagem?</b>
-        <div class="chips">${t.people.map(p => `<button class="chip" data-a="set-me" data-id="${esc(p.id)}">${av(p.id, 's')}${esc(pname(p.id))}</button>`).join('')}</div></div>`}
+        <span class="muted small">Ligue sua conta a um nome da lista para ver seu saldo.</span>
+        <div><button class="btn primary" data-a="who">Escolher meu nome</button></div></div>`}
   </div>
 
-  ${adm ? `<div class="section"><header><h2>Viagem</h2></header>
+  <div class="section"><header><h2>Viagem</h2></header>
     <div class="card stack"><label class="f">Nome<input class="in" id="t-name" value="${esc(t.name)}"></label>
-      <button class="btn soft" data-a="stay-edit" style="align-self:flex-start">${data().stay ? 'Editar hospedagem' : 'Adicionar hospedagem'}</button></div></div>` : ''}
+      <div class="row"><button class="btn soft fit" data-a="stay-edit">${data().stay ? 'Editar hospedagem' : 'Adicionar hospedagem'}</button>
+        ${S.demo ? '' : `<button class="btn soft fit" data-a="invite">${I.invite}Convidar pessoas</button>`}</div>
+      ${S.demo ? '' : `<span class="note">${S.members.length === 1 ? 'Só você tem acesso por enquanto.' : `${S.members.length} contas têm acesso.`} Quem entra com o código vê e lança despesas.</span>`}</div></div>
 
   <div class="section"><header><h2>Pessoas</h2><span class="muted small">${t.people.length}</span></header>
     <div class="card">
       ${t.people.map(p => `<div class="prow">${av(p.id)}
         <span class="nm">${esc(pname(p.id))}${groupOf(p.id) ? ` <small>· ${esc(groupName(groupOf(p.id)))}</small>` : ''}${prof(p.id).obs ? `<div class="obs">${esc(prof(p.id).obs)}</div>` : ''}</span>
         <span class="row" style="gap:4px;flex:0 0 auto">${pixOf(p.id) ? `<button class="btn sm ghost fit" data-a="copy" data-t="${esc(pixOf(p.id))}" data-w="Chave Pix de ${esc(pname(p.id))}">Copiar Pix</button>` : ''}
-          ${adm ? `<button class="btn sm ghost fit" data-a="rm-person" data-id="${esc(p.id)}" ${used.has(p.id) ? 'disabled data-tip="Está em alguma despesa"' : ''}>Remover</button>` : ''}</span>
+          <button class="btn sm ghost fit" data-a="rm-person" data-id="${esc(p.id)}" ${used.has(p.id) ? 'disabled data-tip="Está em alguma despesa"' : ''}>Remover</button></span>
       </div>`).join('')}
-      ${adm ? `<div class="row" style="margin-top:10px"><input class="in" id="t-newp" placeholder="Nome"><button class="btn fit" data-a="add-person">Adicionar pessoa</button></div>` : ''}
+      <div class="row" style="margin-top:10px"><input class="in" id="t-newp" placeholder="Nome"><button class="btn fit" data-a="add-person">Adicionar pessoa</button></div>
     </div>
     <p class="muted small" style="margin:0">Cada um cadastra a própria chave Pix em "Personalizar". Ela fica visível para quem está na viagem.</p></div>
 
@@ -643,8 +582,8 @@ function turma(){
     <p class="muted small" style="margin:0">O casal conta como uma cota quando a despesa é dividida "por casal" (ex.: um quarto), e pode acertar as contas junto.</p>
     <div class="card">
       ${couples().map(g => `<div class="grow"><span class="avs">${g.members.map(m => av(m)).join('')}</span><span class="nm">${esc(groupName(g))}</span>
-        ${adm ? `<button class="btn sm ghost" data-a="rm-couple" data-id="${esc(g.id)}">Desfazer</button>` : ''}</div>`).join('') || `<p class="muted" style="margin:0 0 6px">Nenhum casal ainda.</p>`}
-      ${adm && free.length >= 2 ? `<div class="fl" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">
+        <button class="btn sm ghost" data-a="rm-couple" data-id="${esc(g.id)}">Desfazer</button></div>`).join('') || `<p class="muted" style="margin:0 0 6px">Nenhum casal ainda.</p>`}
+      ${free.length >= 2 ? `<div class="fl" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">
         <span class="eyebrow">Novo casal</span>
         <div class="chips">${free.map(p => `<button class="chip" aria-pressed="${(S.newCouple || []).includes(p.id)}" data-a="nc-toggle" data-id="${esc(p.id)}">${av(p.id, 's')}${esc(pname(p.id))}</button>`).join('')}</div>
         <button class="btn fit" data-a="add-couple" style="align-self:flex-start">Criar casal</button></div>` : ''}
@@ -654,14 +593,22 @@ function turma(){
     <p class="muted small" style="margin:0">Turmas dentro da turma (ex.: os amigos da faculdade). Na hora de lançar uma despesa, um toque no grupo marca todo mundo dele.</p>
     <div class="card">
       ${circles().map(g => `<div class="grow"><span class="avs">${g.members.filter(person).map(m => av(m)).join('')}</span><span class="nm">${esc(nice(g.name))}</span>
-        ${adm ? `<button class="btn sm ghost" data-a="rm-circle" data-id="${esc(g.id)}">Apagar</button>` : ''}</div>`).join('') || `<p class="muted" style="margin:0 0 6px">Nenhum grupo ainda.</p>`}
-      ${adm ? `<div class="fl" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">
+        <button class="btn sm ghost" data-a="rm-circle" data-id="${esc(g.id)}">Apagar</button></div>`).join('') || `<p class="muted" style="margin:0 0 6px">Nenhum grupo ainda.</p>`}
+      <div class="fl" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">
         <span class="eyebrow">Novo grupo</span>
         <div class="chips">${t.people.map(p => `<button class="chip" aria-pressed="${(S.newCircle || []).includes(p.id)}" data-a="ncr-toggle" data-id="${esc(p.id)}">${av(p.id, 's')}${esc(pname(p.id))}</button>`).join('')}</div>
         <div class="row"><input class="in" id="t-cname" placeholder="Nome do grupo, ex.: Amigos"><button class="btn fit" data-a="add-circle">Criar grupo</button></div>
-      </div>` : ''}
+      </div>
     </div></div>
-  ${adm ? '' : `<p class="readonly">Pessoas, casais, grupos e hospedagem quem organiza é o dono da viagem.</p>`}`;
+  ${S.demo ? '' : `<div class="section"><header><h2>Zona de cuidado</h2></header>
+    <div class="card stack">
+      ${S.confirmLeave ? `<b>${owner ? 'Excluir a viagem para todo mundo?' : 'Sair desta viagem?'}</b>
+        <span class="muted small">${owner ? 'Despesas, pagamentos e lista de mercado somem para todas as pessoas. Não dá para desfazer.' : 'Ela some da sua lista. Para voltar, alguém precisa te mandar o código de novo.'}</span>
+        <div class="row"><button class="btn danger fit" data-a="${owner ? 'trip-delete' : 'trip-leave'}">${owner ? 'Excluir viagem' : 'Sair da viagem'}</button><button class="btn fit" data-a="leave-no">Cancelar</button></div>`
+      : `<div class="row">${owner ? `<button class="btn fit" data-a="new-code">Gerar novo código</button>` : ''}
+          <button class="btn ghost fit" data-a="leave-ask" style="color:var(--neg)">${owner ? 'Excluir viagem' : 'Sair da viagem'}</button></div>
+        ${owner ? `<span class="note">Gerar novo código faz o antigo parar de funcionar. Quem já entrou continua.</span>` : ''}`}
+    </div></div>`}`;
 }
 function usedIds(){
   const s = new Set();
@@ -682,7 +629,7 @@ function renderSheet(first){
   const host = document.getElementById('sheet');
   const body = host.querySelector('.body'), top = body ? body.scrollTop : 0;
   const ae = document.activeElement, keep = ae && host.contains(ae) && ae.id ? ae.id : null;
-  const inner = ED.kind === 'pay' ? paySheet() : ED.kind === 'stay' ? staySheet() : ED.kind === 'perfil' ? profileSheet() : expSheet();
+  const inner = SHEETS[ED.kind] ? SHEETS[ED.kind]() : ED.kind === 'pay' ? paySheet() : ED.kind === 'stay' ? staySheet() : ED.kind === 'perfil' ? profileSheet() : expSheet();
   host.innerHTML = `<div class="backdrop" data-a="backdrop"><section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sh-h">${inner}</section></div>`;
   const nb = host.querySelector('.body'); if (nb) nb.scrollTop = top;
   if (keep) document.getElementById(keep)?.focus();
@@ -1020,17 +967,7 @@ document.addEventListener('click', async ev => {
     case 'tab': S.tab = el.dataset.v; render(); window.scrollTo(0, 0); break;
     case 'settle-by': S.settleBy = el.dataset.v; render(); break;
     case 'settle-view': S.settleView = el.dataset.v; render(); break;
-    case 'set-me': S.me = el.dataset.id; LS.set('rachou-me-' + S.tripId, S.me); render(); break;
-    case 'invite': shareCode(S.tripId); break;
-    case 'share-code': shareCode(el.dataset.trip); break;
-    case 'join': joinTrip(document.getElementById('j-code')?.value); break;
-    case 'new-code': {
-      el.disabled = true;
-      const {data:code} = await S.sb.rpc('rachou_admin_new_code', {p_key:adminKey(), p_trip:el.dataset.trip});
-      el.disabled = false;
-      if (!code){ toast('Não consegui trocar o código.'); return; }
-      toast('Código novo: ' + fmtCode(code)); await loadAdminTrips(); break;
-    }
+    case 'set-me': setMe(el.dataset.id); break;
     case 'profile': openProfile(me()); break;
     case 'edit-profile': openProfile(el.dataset.id); break;
     case 'pf-color': ED.cor = +el.dataset.v; renderSheet(); break;
@@ -1042,38 +979,9 @@ document.addEventListener('click', async ev => {
       if (!cur.toLowerCase().includes(v.toLowerCase())) ED.obs = (cur ? cur + ', ' : '') + v;
       renderSheet(); break;
     }
-    case 'pf-switch': {
-      S.me = null; LS.set('rachou-me-' + S.tripId, ''); closeSheet(); render(); break;
-    }
-    case 'demo': S.demo = demoData(); S.tab = 'inicio'; render(); break;
-    case 'exit-demo': S.demo = null; S.tab = 'inicio'; render(); break;
-    case 'create-trip': {
-      const name = document.getElementById('w-name').value.trim() || 'Viagem';
-      const names = document.getElementById('w-people').value.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
-      if (!names.length){ toast('Escreva pelo menos um nome.'); return; }
-      const trip = {name, people:names.map((n, i) => ({id:uid(), name:n.slice(0, 40), c:i})), groups:[], circles:[], createdAt:Date.now()};
-      el.disabled = true;
-      const {data:rows, error} = await S.sb.rpc('rachou_admin_create_trip', {p_key:adminKey(), p_data:trip});
-      el.disabled = false;
-      const created = rows?.[0];
-      if (error || !created){ toast('Não foi possível criar. Confira a chave de dono (ou espere 15 minutos se errou várias vezes).'); return; }
-      rememberTrip(created.trip_id, name);
-      await loadAdminTrips();
-      toast('Viagem criada. Código: ' + fmtCode(created.join_code));
-      break;
-    }
-    case 'owner-open': S.ownerOpen = true; render(); loadAdminTrips(); break;
-    case 'owner-close': S.ownerOpen = false; render(); break;
-    case 'owner-login': {
-      const k = document.getElementById('a-key').value.trim(); if (!k) return;
-      el.disabled = true;
-      const {data:ok} = await S.sb.rpc('rachou_is_admin', {p_key:k});
-      el.disabled = false;
-      if (!ok){ toast('Chave errada (ou muitas tentativas: espere 15 minutos).'); return; }
-      LS.set('rachou-admin', k); toast('Pronto, você está como organizador neste aparelho.'); loadAdminTrips();
-      break;
-    }
-    case 'owner-logout': try { localStorage.removeItem('rachou-admin'); } catch {} S.adminTrips = []; render(); break;
+    case 'pf-switch': closeSheet(); setMe(null); break;
+    case 'demo': S.demo = demoData(); S.me = null; S.tab = 'inicio'; render(); window.scrollTo(0, 0); break;
+    case 'exit-demo': S.demo = null; S.me = null; S.tab = 'inicio'; render(); break;
     case 'new-exp': openExpense(); break;
     case 'edit-exp': openExpense(el.dataset.id); break;
     case 'pay': {
@@ -1218,7 +1126,6 @@ document.addEventListener('input', ev => {
 });
 document.addEventListener('change', async ev => {
   const t = ev.target;
-  if (t.id === 'me-sel'){ S.me = t.value || null; LS.set('rachou-me-' + S.tripId, S.me || ''); render(); return; }
   if (ED?.kind === 'perfil'){
     if (t.id === 'pf-file' && t.files?.[0]){
       const f = await shrink(t.files[0], 600);
@@ -1263,37 +1170,6 @@ document.addEventListener('keydown', ev => {
     if (id === 't-newp') document.querySelector('[data-a="add-person"]')?.click();
     if (id === 'm-text' || id === 'm-qty') document.querySelector('[data-a="li-add"]')?.click();
     if (id === 't-cname') document.querySelector('[data-a="add-circle"]')?.click();
-    if (id === "j-code") joinTrip(ev.target.value);
     if (ev.target.dataset?.pix) ev.target.blur();
   }
 });
-
-/* ---------- inicialização ---------- */
-// Escuta o canal da viagem: quando alguém da turma grava algo, todos recarregam.
-function listen(){
-  if (!S.sb || !S.tripId) return;
-  if (channel) S.sb.removeChannel(channel);
-  channel = S.sb.channel('rachou-' + S.tripId, {config:{broadcast:{self:false}}})
-    .on('broadcast', {event:'mudou'}, () => loadAll())
-    .subscribe();
-}
-async function init(){
-  render();
-  let cfg = null;
-  try { const r = await fetch('/api/config'); if (r.ok) cfg = await r.json(); } catch {}
-  S.ai = !!cfg?.ai;
-  const url = cfg?.supabaseUrl || SUPABASE_URL, key = cfg?.supabaseAnonKey || SUPABASE_KEY;
-  if (url && key && window.supabase){
-    S.sb = window.supabase.createClient(url, key, {auth:{persistSession:false}});
-  }
-  if (adminKey() && S.sb) loadAdminTrips();   // o organizador precisa dos códigos para compartilhar
-  if (S.sb && S.joinCode && !S.tripId){ S.ready = true; await joinTrip(S.joinCode); return; }
-  if (!S.sb || !S.tripId){ S.ready = true; render(); return; }
-  const timer = setTimeout(() => { if (!S.ready){ S.slow = true; render(); } }, 10000);
-  await loadAll();
-  clearTimeout(timer);
-  listen();
-  // Ao voltar para o app (ex.: depois de abrir o banco), busca o que mudou.
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') loadAll(); });
-}
-init();

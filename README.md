@@ -10,25 +10,34 @@ Racha as contas da viagem com a turma, sem fazer conta na fila do caixa.
 - **Lista de mercado** compartilhada, que vira despesa com um toque.
 - **Casais e grupos** (ex.: "Amigos") para marcar participantes rápido.
 
+- **Conta para cada pessoa:** login com e-mail e senha (ou Google). Cada um vê todas as suas viagens em **Minhas viagens**, cria quantas quiser e entra nas da turma com um código.
+
 ## Como funciona
 
 | Parte | Onde roda |
 |---|---|
-| `index.html` | O app inteiro (HTML + CSS + JS, sem build). |
-| `api/config.js` | Função do Vercel que entrega a URL e a chave pública do Supabase. |
-| `api/ler.js` | Função do Vercel que manda a foto/texto para o Claude (`claude-opus-5-5`) e devolve JSON. A chave da Anthropic fica só no servidor. |
-| `supabase/schema.sql` | Tabela, funções e bucket de fotos no Supabase. |
+| `index.html` | A página do app (sem build). |
+| `assets/app.js`, `assets/app.css` | Dentro da viagem: despesas, cupom, acertos, mercado, turma. |
+| `assets/conta.js` | Login, "Minhas viagens", criar viagem, entrar com código, convidar e a inicialização. |
+| `assets/icon.svg` (+ PNGs) e `manifest.webmanifest` | Ícone do app e instalação na tela inicial do celular. |
+| `api/config.js` | Função do Vercel que entrega a URL e a chave pública do Supabase e diz se a leitura pelo Claude e o login com Google estão ligados. |
+| `api/ler.js` | Função do Vercel que manda a foto/texto para o Claude (`claude-opus-5-5`) e devolve JSON. Só atende quem está logado e participa da viagem. A chave da Anthropic fica só no servidor. |
+| `supabase/schema.sql` | Tabelas, funções e bucket de fotos no Supabase. |
 
-Cada viagem tem um link próprio (`?v=...`) com um código aleatório. **Quem tem o link vê e edita a viagem**: na v1 não há login. As mudanças chegam para quem está com a viagem aberta pelo Supabase Realtime.
+Contas e sessões ficam no **Supabase Auth**. Os dados de cada viagem só são lidos e gravados por funções do banco que conferem se quem chama participa da viagem. As mudanças chegam para quem está com a viagem aberta pelo Supabase Realtime.
 
 ## Publicar (passo a passo)
 
-### 1. Supabase (banco e fotos)
+### 1. Supabase (banco, contas e fotos)
 
 1. Crie uma conta e um projeto em [supabase.com](https://supabase.com) (o plano gratuito basta).
-2. No projeto, abra **SQL Editor → New query**, cole todo o conteúdo de `supabase/schema.sql` e clique em **Run**. Depois faça o mesmo com `supabase/02_convites.sql` e, por último, com `supabase/03_codigo_e_perfis.sql`.
-3. Numa query nova, rode sozinho `select public.rachou_setup_admin();`. O resultado é a **chave de dono**: guarde num gerenciador de senhas. No app, toque em **Sou o organizador** e cole a chave. Rodar de novo troca a chave e invalida a antiga.
-4. Em **Project Settings → API Keys**, anote a **Project URL** e a chave **publishable**. Se usar outro projeto, troque `SUPABASE_URL` e `SUPABASE_KEY` no topo do script do `index.html`.
+2. No projeto, abra **SQL Editor → New query**, cole todo o conteúdo de `supabase/schema.sql` e clique em **Run**. Pode rodar de novo quando o arquivo mudar: os dados ficam.
+3. Em **Authentication → URL Configuration**, coloque em **Site URL** o endereço do app no Vercel (ex.: `https://rachou.vercel.app`) e adicione o mesmo endereço em **Redirect URLs**. É para lá que os links de confirmação de e-mail e de "esqueci minha senha" levam.
+4. Em **Authentication → Providers → Email**, deixe **Email** ligado. Com **Confirm email** ligado (o padrão), a pessoa confirma o e-mail antes do primeiro acesso; desligado, entra direto depois de criar a conta.
+5. (Opcional) Login com Google: em **Authentication → Providers → Google**, ligue e cole o Client ID e o Secret criados no Google Cloud. Depois cadastre `LOGIN_GOOGLE=1` no Vercel (passo 4) para o botão aparecer.
+6. Em **Project Settings → API Keys**, anote a **Project URL** e a chave **publishable**. Se usar outro projeto, troque `SUPABASE_URL` e `SUPABASE_KEY` no topo de `assets/app.js` e em `api/_supabase.js` (ou cadastre as variáveis no Vercel).
+
+> **Vindo da v1 (chave de dono)?** O `schema.sql` remove as funções antigas `rachou_*` e cria tabelas novas (`rc_viagens`, `rc_membros`, `rc_dados`). As tabelas da v1 continuam no banco, intocadas, mas o app não as usa mais: as viagens antigas não aparecem na conta de ninguém.
 
 ### 2. Chave do Claude (opcional)
 
@@ -40,8 +49,8 @@ Pule este passo para usar o app sem leitura automática.
 ### 3. GitHub
 
 1. Em [github.com/new](https://github.com/new), crie o repositório **rachou** como **Private**, sem README.
-2. Na página do repositório vazio, clique em **uploading an existing file** e arraste todos os arquivos e pastas deste projeto (`index.html`, `api/`, `supabase/`, `package.json`, `vercel.json`, `README.md`, `.gitignore`, `.env.example`).
-3. Mensagem do commit: `v1`. Clique em **Commit changes**.
+2. Na página do repositório vazio, clique em **uploading an existing file** e arraste todos os arquivos e pastas deste projeto (`index.html`, `manifest.webmanifest`, `assets/`, `api/`, `supabase/`, `package.json`, `README.md`, `.gitignore`, `.env.example`).
+3. Mensagem do commit: `primeira versão`. Clique em **Commit changes**.
 
 ### 4. Vercel
 
@@ -49,9 +58,10 @@ Pule este passo para usar o app sem leitura automática.
 2. Framework Preset: **Other**. Não precisa mudar Build nem Output.
 3. **Root Directory** tem que ser a pasta onde está o `index.html` (normalmente a raiz do repositório). Se o site abrir com 404, é quase sempre isso: os arquivos foram enviados dentro de uma subpasta.
 4. Variáveis de ambiente (todas opcionais):
-   - `SUPABASE_URL` e `SUPABASE_ANON_KEY`: só se quiser trocar o projeto do Supabase. O endereço e a chave *publishable* do projeto atual já estão no `index.html` (essa chave é pública por natureza).
-   - `ANTHROPIC_API_KEY`: liga a leitura de cupom e reserva pelo Claude. Sem ela, os itens são digitados à mão. A função `api/ler.js` também precisa de `SUPABASE_URL` e `SUPABASE_ANON_KEY` para conferir a viagem.
-5. Clique em **Deploy**. Abra o link gerado, crie a viagem e toque em **Convidar a turma**.
+   - `ANTHROPIC_API_KEY`: liga a leitura de cupom e reserva pelo Claude. Sem ela, os itens são digitados à mão.
+   - `LOGIN_GOOGLE`: `1` mostra o botão "Continuar com Google" (depois de ligar o provedor no Supabase).
+   - `SUPABASE_URL` e `SUPABASE_ANON_KEY`: só se quiser trocar o projeto do Supabase.
+5. Clique em **Deploy**. Abra o link gerado, crie sua conta e a primeira viagem.
 
 Se mudar uma variável depois, faça **Redeploy** no Vercel para ela valer.
 
@@ -64,19 +74,19 @@ npm install
 vercel dev
 ```
 
-Crie um arquivo `.env` com as três variáveis (veja `.env.example`). Ele já está no `.gitignore`.
+Crie um arquivo `.env` com as variáveis (veja `.env.example`). Ele já está no `.gitignore`.
 
 ## Quem pode usar
 
-- **Só o organizador cria viagens**, na área do organizador (chave de dono). Cada viagem ganha um **código** de 10 caracteres (ex.: `K7M2P-QX9RT`).
-- **Para entrar**, a pessoa abre o app e digita o código, ou abre o link que o organizador mandou (`?codigo=...`). Sem código válido, a página fica parada no campo de código.
-- **Dentro da viagem**, todos lançam despesas, pagamentos e itens do mercado, e cada um personaliza o próprio perfil (foto, apelido, cor, chave Pix, observações).
-- **Pessoas, casais, grupos, nome da viagem e hospedagem** só o organizador muda. O banco recusa se outra pessoa tentar.
-- **Trocar código** faz o código antigo parar de funcionar. Quem já entrou continua dentro.
-- **Tentativas em massa:** 20 códigos errados em 15 minutos travam a entrada por código por 15 minutos. O mesmo vale para a chave de dono.
+- **Qualquer pessoa cria uma conta** e quantas viagens quiser (limite de 30 por dia, contra abuso). Quem cria a viagem entra nela com o próprio nome.
+- **Para chamar a turma**, toque em **Convidar** dentro da viagem: aparece um **código** de 10 caracteres (ex.: `K7M2P-QX9RT`) e um link que já preenche o código. Qualquer pessoa da viagem pode convidar.
+- **Quem recebe o convite** cria a conta (ou entra), e a viagem aparece em **Minhas viagens**. No primeiro acesso, a pessoa escolhe qual nome da lista é ela; cada nome fica ligado a uma conta só.
+- **Dentro da viagem**, todos lançam despesas, pagamentos e itens do mercado, organizam pessoas, casais, grupos e hospedagem, e cada um personaliza o próprio perfil (foto, apelido, cor, chave Pix, observações).
+- **Quem criou a viagem** pode **gerar um novo código** (o antigo para de funcionar; quem já entrou continua) e **excluir a viagem** para todos. Os outros podem **sair da viagem**. Se quem criou sair, a conta mais antiga da viagem passa a ter esses poderes.
+- **Tentativas em massa:** 20 códigos errados em 15 minutos travam a entrada por código daquela conta por 15 minutos.
 
-## Limites da v1
+## Limites
 
-- Sem login por pessoa: o link da viagem é a chave de acesso. Não compartilhe em público.
-- Chaves Pix e fotos ficam visíveis para quem tem o link da viagem.
-- A função `/api/ler` só lê para viagens que existem, mas não tem limite por pessoa. Acompanhe o uso em console.anthropic.com e defina um limite de gasto lá.
+- Chaves Pix e fotos ficam visíveis para quem participa da viagem. As fotos ficam num bucket público: quem tiver o link de uma foto consegue abri-la.
+- Excluir uma viagem apaga os dados do banco, mas não as fotos já enviadas ao Storage.
+- A função `/api/ler` só lê para quem participa da viagem, mas não tem limite por pessoa. Acompanhe o uso em console.anthropic.com e defina um limite de gasto lá.
