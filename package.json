@@ -1,0 +1,10 @@
+{
+  "name": "rachou",
+  "private": true,
+  "type": "module",
+  "description": "Racha as contas da viagem com a turma.",
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0"
+  }
+}
