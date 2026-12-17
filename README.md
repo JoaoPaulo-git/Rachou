@@ -23,6 +23,8 @@ Racha as contas da viagem com a turma, sem fazer conta na fila do caixa.
 | `api/config.js` | Função do Vercel que entrega a URL e a chave pública do Supabase e diz se a leitura pelo Claude e o login com Google estão ligados. |
 | `api/ler.js` | Função do Vercel que manda a foto/texto para o Claude (`claude-opus-5-5`) e devolve JSON. Só atende quem está logado e participa da viagem. A chave da Anthropic fica só no servidor. |
 | `supabase/schema.sql` | Tabelas, funções e bucket de fotos no Supabase. |
+| `supabase/emails/` | Modelos dos e-mails do Supabase em português. |
+| `termos.html`, `privacidade.html` | Termos de uso e política de privacidade. O e-mail de contato aparece nas duas páginas. |
 
 Contas e sessões ficam no **Supabase Auth**. Os dados de cada viagem só são lidos e gravados por funções do banco que conferem se quem chama participa da viagem. As mudanças chegam para quem está com a viagem aberta pelo Supabase Realtime.
 
@@ -38,6 +40,22 @@ Contas e sessões ficam no **Supabase Auth**. Os dados de cada viagem só são l
 6. Em **Project Settings → API Keys**, anote a **Project URL** e a chave **publishable**. Se usar outro projeto, troque `SUPABASE_URL` e `SUPABASE_KEY` no topo de `assets/app.js` e em `api/_supabase.js` (ou cadastre as variáveis no Vercel).
 
 > **Vindo da v1 (chave de dono)?** O `schema.sql` remove as funções antigas `rachou_*` e cria tabelas novas (`rc_viagens`, `rc_membros`, `rc_dados`). As tabelas da v1 continuam no banco, intocadas, mas o app não as usa mais: as viagens antigas não aparecem na conta de ninguém.
+
+### 1b. E-mails (confirmação de conta e senha)
+
+O Supabase manda os e-mails de confirmação de cadastro e de "esqueci minha senha". Duas coisas para eles funcionarem de verdade:
+
+1. **Envio próprio (SMTP), obrigatório para a turma receber.** O envio que vem pronto no Supabase só entrega para os e-mails da equipe do projeto e manda poucos por hora. Crie uma conta grátis num serviço de envio (ex.: [Resend](https://resend.com) ou [Brevo](https://www.brevo.com)), e em **Authentication → Emails → SMTP Settings** ligue **Enable custom SMTP** e preencha com os dados que o serviço der. Em **Sender name**, use `Rachou`.
+2. **Modelos em português.** Em **Authentication → Emails → Templates**, para cada modelo, troque o assunto e cole o HTML do arquivo correspondente de `supabase/emails/`:
+
+| Modelo no Supabase | Assunto | Arquivo |
+|---|---|---|
+| Confirm signup | Confirme seu e-mail no Rachou | `confirmar-cadastro.html` |
+| Reset Password | Crie uma senha nova no Rachou | `recuperar-senha.html` |
+| Change Email Address | Confirme seu novo e-mail no Rachou | `trocar-email.html` |
+| Magic Link | Seu link para entrar no Rachou | `link-de-acesso.html` |
+
+Os modelos usam a **Site URL** (passo 1.3) para mostrar o ícone e os links de termos e privacidade: ela precisa ser o endereço do app no Vercel.
 
 ### 2. Chave do Claude (opcional)
 
@@ -84,6 +102,10 @@ Crie um arquivo `.env` com as variáveis (veja `.env.example`). Ele já está no
 - **Dentro da viagem**, todos lançam despesas, pagamentos e itens do mercado, organizam pessoas, casais, grupos e hospedagem, e cada um personaliza o próprio perfil (foto, apelido, cor, chave Pix, observações).
 - **Quem criou a viagem** pode **gerar um novo código** (o antigo para de funcionar; quem já entrou continua) e **excluir a viagem** para todos. Os outros podem **sair da viagem**. Se quem criou sair, a conta mais antiga da viagem passa a ter esses poderes.
 - **Tentativas em massa:** 20 códigos errados em 15 minutos travam a entrada por código daquela conta por 15 minutos.
+
+## Termos e privacidade
+
+`termos.html` e `privacidade.html` são um ponto de partida escrito para o Rachou (LGPD, Marco Civil, Código de Defesa do Consumidor), não uma consultoria jurídica. Se o app crescer ou passar a cobrar, vale uma revisão com um advogado.
 
 ## Limites
 
