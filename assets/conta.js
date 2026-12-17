@@ -282,10 +282,19 @@ async function signInGoogle(){
   const {error} = await S.sb.auth.signInWithOAuth({provider:'google', options:{redirectTo:location.origin + '/' + location.search}});
   if (error){ S.auth.busy = false; S.auth.err = authErr(error); render(); }
 }
+// Sai da conta. Se o servidor não confirmar (conta apagada, sessão vencida, sem internet ou o
+// cliente travado), apaga a sessão guardada no aparelho e recarrega: sair sempre funciona.
 async function signOut(){
   closeSheet();
-  await S.sb.auth.signOut();
+  const timeout = new Promise(ok => setTimeout(() => ok({error:'timeout'}), 4000));
+  const r = await Promise.race([S.sb.auth.signOut().catch(e => ({error:e})), timeout]);
+  if (r?.error) return forceSignOut();
   history.replaceState(null, '', '/');
+}
+function forceSignOut(msg){
+  try { for (const k of Object.keys(localStorage)) if (/^sb-.*-auth-token/.test(k)) localStorage.removeItem(k); } catch {}
+  if (msg) try { sessionStorage.setItem('rachou-aviso', msg); } catch {}
+  location.replace('/');
 }
 
 /* ---------- viagens ---------- */
@@ -495,6 +504,11 @@ async function onAuth(event, session){
     resetTrip(); S.trips = null; S.tripId = null; S.demo = null; closeSheet();
     render(); return;
   }
+  // Sessão guardada no aparelho: confere no servidor se a conta ainda existe (pode ter sido apagada).
+  {
+    const {error} = await S.sb.auth.getUser();
+    if (error && [401, 403, 404].includes(error.status)) return forceSignOut('Sua sessão terminou. Entre de novo.');
+  }
   Object.assign(S.auth, {senha:'', err:null, msg:null, busy:false, mode:'entrar'});
   const convite = pendingInvite.get();
   if (convite && !S.recovery){ pendingInvite.set(null); loadTrips(); render(); await joinWithCode(convite); return; }
@@ -507,6 +521,7 @@ async function init(){
   const convite = cleanCode(QS.get('codigo'));
   if (convite.length === 10){ pendingInvite.set(convite); history.replaceState(null, '', '/'); }
   render();
+  try { const aviso = sessionStorage.getItem('rachou-aviso'); if (aviso){ sessionStorage.removeItem('rachou-aviso'); S.auth.msg = aviso; } } catch {}
   let cfg = null;
   try { const r = await fetch('/api/config'); if (r.ok) cfg = await r.json(); } catch {}
   S.ai = !!cfg?.ai; S.google = !!cfg?.google;
