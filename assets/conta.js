@@ -502,6 +502,7 @@ async function onAuth(event, session){
   else goHome(false);
 }
 async function init(){
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
   // Link de convite (?codigo=...): guarda até a pessoa entrar na conta.
   const convite = cleanCode(QS.get('codigo'));
   if (convite.length === 10){ pendingInvite.set(convite); history.replaceState(null, '', '/'); }

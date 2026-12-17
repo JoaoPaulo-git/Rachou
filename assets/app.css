@@ -410,3 +410,5 @@ body[data-screen="loading"]{padding-bottom:60px}
 .who:disabled{opacity:.5;cursor:not-allowed}
 .who small{display:block;font-weight:600;color:var(--muted);font-size:12px}
 .nv-me{display:flex;align-items:center;gap:10px;background:var(--sunk);border-radius:12px;padding:10px 12px;font-size:14px}
+.tc-foot .avs .av{margin-left:-3px}
+.tc-foot .avs .av:first-child{margin-left:0}
