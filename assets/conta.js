@@ -68,12 +68,13 @@ function authView(){
       ${A.msg ? `<div class="auth-note ok" role="status">${esc(A.msg)}</div>` : ''}
       <button type="submit" class="btn primary lg block" ${A.busy ? 'disabled' : ''}>${A.busy ? '<span class="spin"></span>' : ''}${
         {entrar:'Entrar', criar:'Criar conta', esqueci:'Enviar link', 'nova-senha':'Salvar nova senha'}[mode]}</button>
+      ${mode === 'criar' ? `<p class="auth-legal">Ao criar sua conta, você concorda com os <a href="/termos.html" target="_blank" rel="noopener">Termos de uso</a> e a <a href="/privacidade.html" target="_blank" rel="noopener">Política de privacidade</a>.</p>` : ''}
     </form>
     ${mode === 'entrar' ? `<p class="auth-switch">Ainda não tem conta? <button class="link" data-a="auth-mode" data-v="criar">Criar conta grátis</button></p>`
       : mode === 'criar' ? `<p class="auth-switch">Já tem conta? <button class="link" data-a="auth-mode" data-v="entrar">Entrar</button></p>`
       : mode === 'esqueci' ? `<p class="auth-switch"><button class="link" data-a="auth-mode" data-v="entrar">Voltar para o login</button></p>` : ''}`;
   return `<div class="auth">
-    <aside class="auth-brand" aria-hidden="true">
+    <aside class="auth-brand">
       <div class="ab-logo"><span class="ab-tile">${LOGO}</span><span class="wordmark">Rachou</span></div>
       <div class="ab-copy">
         <h1>A conta da viagem,<br><span>rachada do jeito certo.</span></h1>
@@ -88,7 +89,7 @@ function authView(){
         <div class="abc-r"><i style="--c:var(--p0)">A</i><i style="--c:var(--p1)">B</i><i style="--c:var(--p2)">C</i><i style="--c:var(--p3)">D</i><span>4 pessoas · por item</span></div>
         <div class="abc-pill">Você recebe <b class="num">R$ 186,40</b></div>
       </div>
-      <small>© ${new Date().getFullYear()} Rachou</small>
+      <small>© ${new Date().getFullYear()} Rachou · <a href="/termos.html">Termos</a> · <a href="/privacidade.html">Privacidade</a></small>
     </aside>
     <main class="auth-main">
       <div class="auth-card">
@@ -98,6 +99,7 @@ function authView(){
         <h2>${h}</h2>${sub ? `<p class="muted auth-sub">${sub}</p>` : ''}
         ${body}
         ${mode === 'entrar' || mode === 'criar' ? `<div class="auth-demo"><button class="link muted small" data-a="demo">Só quero dar uma olhada: ver demonstração</button></div>` : ''}
+        <nav class="auth-links"><a href="/termos.html">Termos de uso</a><span>·</span><a href="/privacidade.html">Privacidade</a></nav>
       </div>
     </main>
   </div>`;
@@ -223,6 +225,7 @@ SHEETS.conta = () => `${sheetHead('Minha conta')}
       <div style="min-width:0"><b>${esc(ED.nome || userName())}</b><div class="muted small" style="overflow-wrap:anywhere">${esc(S.user?.email || '')}</div></div></div>
     <label class="f">Nome<input class="in" id="ac-nome" maxlength="40" value="${esc(ED.nome)}"></label>
     <span class="note">Esse nome entra nas viagens que você criar. O apelido, a foto e a chave Pix de cada viagem ficam no perfil dentro dela.</span>
+    <span class="note"><a href="/termos.html" target="_blank" rel="noopener">Termos de uso</a> · <a href="/privacidade.html" target="_blank" rel="noopener">Política de privacidade</a> · Para apagar sua conta, peça pelo e-mail que está na política.</span>
     ${ED.err ? `<span class="err">${esc(ED.err)}</span>` : ''}
   </div>
   <footer><button class="btn ghost" data-a="sign-out" style="color:var(--neg)">${AI.logout}Sair da conta</button><span class="sp"></span>
