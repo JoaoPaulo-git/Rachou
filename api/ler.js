@@ -7,7 +7,9 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./_supabase.js";
 
 const client = new Anthropic(); // usa ANTHROPIC_API_KEY das variáveis de ambiente do Vercel
 
-const MODEL = "claude-opus-5-5";
+// Claude Haiku 5.5: rápido e barato (US$ 0,10 / 0,50 por milhão de tokens de entrada / saída),
+// bom para tirar itens e valores de uma foto. Uma leitura de cupom sai por volta de 0,1 a 0,3 centavo de dólar.
+const MODEL = "claude-haiku-5-5";
 const TIPOS_IMAGEM = ["image/jpeg", "image/png", "image/webp"];
 const MAX_IMAGEM_B64 = 5_500_000; // ~4 MB de imagem; o app já reduz as fotos para 2000 px
 const MAX_FOTOS = 5;
@@ -85,11 +87,9 @@ export default async function handler(req, res) {
   content.push({ type: "text", text: pedido });
 
   try {
-    const msg = await client.beta.messages.create({
+    const msg = await client.messages.create({
       model: MODEL,
-      max_tokens: 16000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default", // se o modelo recusar por engano, a API tenta de novo em outro modelo
+      max_tokens: 8000, // um cupom de 100 itens cabe com folga; também limita o gasto de cada leitura
       output_config: { effort: "low" }, // extração simples: menos raciocínio, resposta mais rápida e barata
       messages: [{ role: "user", content }],
     });

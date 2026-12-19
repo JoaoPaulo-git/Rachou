@@ -21,7 +21,7 @@ Racha as contas da viagem com a turma, sem fazer conta na fila do caixa.
 | `assets/conta.js` | Login, "Minhas viagens", criar viagem, entrar com código, convidar e a inicialização. |
 | `assets/icon.svg` (+ PNGs) e `manifest.webmanifest` | Ícone do app e instalação na tela inicial do celular. |
 | `api/config.js` | Função do Vercel que entrega a URL e a chave pública do Supabase e diz se a leitura pelo Claude e o login com Google estão ligados. |
-| `api/ler.js` | Função do Vercel que manda a foto/texto para o Claude (`claude-opus-5-5`) e devolve JSON. Só atende quem está logado e participa da viagem. A chave da Anthropic fica só no servidor. |
+| `api/ler.js` | Função do Vercel que manda a foto/texto para o Claude (`claude-haiku-5-5`, o modelo mais barato) e devolve JSON. Só atende quem está logado e participa da viagem. A chave da Anthropic fica só no servidor. |
 | `supabase/schema.sql` | Tabelas, funções e bucket de fotos no Supabase. |
 | `supabase/emails/` | Modelos dos e-mails do Supabase em português. |
 | `termos.html`, `privacidade.html` | Termos de uso e política de privacidade. O e-mail de contato aparece nas duas páginas. |
@@ -62,7 +62,7 @@ Os modelos usam a **Site URL** (passo 1.3) para mostrar o ícone e os links de t
 Pule este passo para usar o app sem leitura automática.
 
 1. Em [console.anthropic.com](https://console.anthropic.com), crie uma chave em **API Keys**.
-2. Coloque crédito na conta (Billing). Uma leitura de cupom custa poucos centavos de dólar.
+2. Coloque crédito na conta (Billing). Uma leitura de cupom custa uma fração de centavo de dólar (US$ 5 dão para alguns milhares). Em **Settings → Limits** dá para pôr um teto de gasto por mês.
 
 ### 3. GitHub
 
