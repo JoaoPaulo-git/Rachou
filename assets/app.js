@@ -249,7 +249,7 @@ async function lerIA(kind, {image, images, text, signal}){
   const r = await fetch('/api/ler', {method:'POST', signal, body:JSON.stringify(body),
     headers:{'content-type':'application/json', authorization:'Bearer ' + (session?.access_token || '')}});
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw {code:j.error || 'falhou'};
+  if (!r.ok) throw {code:j.error || (r.status === 504 ? 'tempo' : r.status === 413 ? 'grande' : 'falhou')};
   return j;
 }
 const strip = o => { const {id, ...b} = o; return b; };
@@ -887,6 +887,10 @@ const iaErr = c => c === 'cancelled' || c === 'AbortError' ? null
   : c === 'viagem' ? 'Salve a viagem antes de usar a leitura automática.'
   : c === 'limite' ? 'Muitas leituras seguidas. Espere um pouco e tente de novo.'
   : c === 'imagem' ? 'Essa imagem não pôde ser lida. Tente outra foto (JPG ou PNG).'
+  : c === 'pedido' ? 'O Claude não aceitou a leitura (erro 400). Tente outra foto; se continuar, veja os logs da função no Vercel.'
+  : c === 'tempo' ? 'A leitura demorou demais e foi cortada. Tente de novo.'
+  : c === 'grande' ? 'As fotos ficaram grandes demais para mandar juntas. Tente com menos fotos.'
+  : c === 'recusado' ? 'O Claude se recusou a ler essa imagem. Tente outra foto.'
   : null;
 async function readStay(file){
   if (!S.ai) return;
@@ -934,6 +938,8 @@ async function shrink(file, max = 2000){
     return await new Promise(r => c.toBlob(b => r(b || file), 'image/jpeg', 0.86));
   } catch { return file; }
 }
+// valor em reais vindo do Claude: número (29.94) ou texto ("29,94", "R$ 29,94") → centavos
+const reais = v => typeof v === 'number' ? (isFinite(v) ? Math.round(v * 100) : 0) : parseMoney(v);
 async function readReceipt(){
   if (!ED?.files?.length || !S.ai) return;
   const ed = ED; ed.reading = true; ed.readErr = null; ed.ctl = new AbortController(); renderSheet();
@@ -942,14 +948,14 @@ async function readReceipt(){
     const images = await Promise.all(ed.files.map(f => shrink(f.file, 1600)));
     const r = await lerIA('cupom', {images, signal:ed.ctl.signal});
     const items = (Array.isArray(r?.itens) ? r.itens : []).map(x => {
-      const price = Math.max(0, Math.round(Number(x?.valor) * 100) || 0), q = Math.floor(Number(x?.qtd));
+      const price = Math.max(0, reais(x?.valor)), q = Math.floor(Number(x?.qtd));
       const it = {id:uid(), name:String(x?.nome || 'Item').slice(0, 80), price, people:ed.people.filter(person)};
       if (q > 1 && q < 1000){ it.qty = q; it.unit = Math.round(price / q); }
       return it;
     }).filter(it => it.price > 0);
     if (!items.length) throw {code:'no_items'};
     ed.items = items;
-    if (Number(r.total) > 0){ ed.total = Math.round(Number(r.total) * 100); ed.totalTxt = moneyIn(ed.total); }
+    if (reais(r.total) > 0){ ed.total = reais(r.total); ed.totalTxt = moneyIn(ed.total); }
     if (r.loja) ed.store = String(r.loja).slice(0, 60);
     if (!ed.title) ed.title = r.loja ? 'Mercado · ' + String(r.loja).slice(0, 50) : 'Mercado';
     if (typeof r.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.data)) ed.date = r.data;

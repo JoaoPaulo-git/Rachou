@@ -12,6 +12,9 @@ const TIPOS_IMAGEM = ["image/jpeg", "image/png", "image/webp"];
 const MAX_IMAGEM_B64 = 5_500_000; // ~4 MB de imagem; o app já reduz as fotos para 2000 px
 const MAX_FOTOS = 5;
 
+// Uma leitura costuma levar de 10 a 40 segundos; sem isso, contas antigas do Vercel cortam a função em 10 s.
+export const config = { maxDuration: 60 };
+
 const PROMPT_CUPOM = `Leia a foto deste cupom fiscal brasileiro (supermercado, NFC-e ou similar) e extraia os itens comprados.
 Responda somente com JSON neste formato:
 {"loja": "Nome curto da loja ou null", "data": "AAAA-MM-DD ou null", "total": 123.45, "itens": [{"nome": "Cerveja lata 350ml", "qtd": 6, "valor": 29.94}]}
@@ -90,16 +93,25 @@ export default async function handler(req, res) {
       output_config: { effort: "low" }, // extração simples: menos raciocínio, resposta mais rápida e barata
       messages: [{ role: "user", content }],
     });
-    if (msg.stop_reason === "refusal") return res.status(422).json({ error: "recusado" });
+    if (msg.stop_reason === "refusal") {
+      console.error("Claude recusou a leitura:", msg.stop_details?.category);
+      return res.status(422).json({ error: "recusado" });
+    }
     const texto = msg.content.filter((b) => b.type === "text").map((b) => b.text).join("");
     const dados = extrairJson(texto);
-    if (!dados || typeof dados !== "object") return res.status(422).json({ error: "invalid_json" });
+    if (!dados || typeof dados !== "object") {
+      console.error(`Resposta sem JSON (stop_reason ${msg.stop_reason}):`, texto.slice(0, 500));
+      return res.status(422).json({ error: "invalid_json" });
+    }
+    if (kind === "cupom" && !(Array.isArray(dados.itens) && dados.itens.length)) {
+      console.error("Cupom lido sem itens:", JSON.stringify(dados).slice(0, 500));
+    }
     return res.status(200).json(dados);
   } catch (err) {
     if (err instanceof Anthropic.RateLimitError) return res.status(429).json({ error: "limite" });
     if (err instanceof Anthropic.BadRequestError) {
       console.error("Claude recusou a requisição:", err.message);
-      return res.status(400).json({ error: "imagem" });
+      return res.status(400).json({ error: "pedido" });
     }
     if (err instanceof Anthropic.AuthenticationError) {
       console.error("Chave da Anthropic inválida");
