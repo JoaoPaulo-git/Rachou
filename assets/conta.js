@@ -523,6 +523,19 @@ async function init(){
   // Link de convite (?codigo=...): guarda até a pessoa entrar na conta.
   const convite = cleanCode(QS.get('codigo'));
   if (convite.length === 10){ pendingInvite.set(convite); history.replaceState(null, '', '/'); }
+  // Link do e-mail vencido ou já usado: o Supabase volta com #error=... e o app caía calado no login.
+  {
+    const p = new URLSearchParams(location.hash.slice(1)), q = QS;
+    const code = p.get('error_code') || q.get('error_code'), erro = p.get('error') || q.get('error');
+    if (code || erro){
+      const vencido = /otp_expired|expired|invalid/i.test(code + ' ' + (p.get('error_description') || q.get('error_description') || ''));
+      S.auth.mode = 'esqueci';
+      S.auth.err = vencido
+        ? 'Esse link expirou ou já foi usado. Peça um novo abaixo e abra só o e-mail mais recente.'
+        : 'Não deu para abrir o link do e-mail. Peça um novo abaixo.';
+      history.replaceState(null, '', '/');
+    }
+  }
   render();
   try { const aviso = sessionStorage.getItem('rachou-aviso'); if (aviso){ sessionStorage.removeItem('rachou-aviso'); S.auth.msg = aviso; } } catch {}
   let cfg = null;
