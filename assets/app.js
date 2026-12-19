@@ -681,7 +681,7 @@ function expSheet(){
         </div>
         ${ED.by === 'grupo' ? `<p class="note" style="margin:0">Cada casal paga uma cota; quem está sozinho paga uma cota.</p>` : ''}
       </div>` : receiptBlock(inExp)}
-      <div class="preview"><div class="eyebrow" style="margin-bottom:4px">Quanto fica pra cada um</div><div id="ed-preview">${previewHtml()}</div></div>
+      <div class="preview"><div class="eyebrow" style="margin-bottom:4px">${ED.mode === 'simples' && ED.by === 'grupo' ? 'Quanto fica pra cada casal' : 'Quanto fica pra cada um'}</div><div id="ed-preview">${previewHtml()}</div></div>
     </div>
     <footer>
       ${!ED.isNew ? (ED.confirmDel ? `<span class="err">Apagar de vez?</span><button class="btn sm danger" data-a="ed-del-yes">Apagar</button><button class="btn sm" data-a="ed-del-no">Não</button>` : `<button class="btn sm ghost" data-a="ed-del" style="color:var(--neg)">Apagar despesa</button>`) : ''}
@@ -737,7 +737,22 @@ function sumHtml(){
 function previewHtml(){
   const sh = computeShares({...ED, total:edTotal()});
   if (!Object.keys(sh).length) return `<div class="note">Informe o valor e quem participa.</div>`;
-  return people().filter(p => p.id in sh).map(p => `<div class="pr">${av(p.id, 's')}<span class="n">${esc(pname(p.id))}${p.id === ED.payer ? ' <span class="muted">(pagou)</span>' : ''}</span><span class="v num">${fmt(sh[p.id])}</span></div>`).join('');
+  const paid = id => id === ED.payer ? ' <span class="muted">(pagou)</span>' : '';
+  if (ED.mode === 'simples' && ED.by === 'grupo'){
+    // por casal: uma linha por casal com o valor somado; quem está sozinho aparece sozinho
+    const rows = [], seen = new Set();
+    for (const p of people()){
+      if (!(p.id in sh) || seen.has(p.id)) continue;
+      const g = groupOf(p.id), ms = g ? g.members.filter(m => m in sh) : [p.id];
+      ms.forEach(m => seen.add(m));
+      const tot = ms.reduce((a, m) => a + sh[m], 0);
+      rows.push(ms.length > 1
+        ? `<div class="pr"><span class="avs">${ms.map(m => av(m, 's')).join('')}</span><span class="n">${esc(groupName(g))}${ms.includes(ED.payer) ? ` <span class="muted">(${esc(pname(ED.payer))} pagou)</span>` : ''}</span><span class="v num">${fmt(tot)}</span></div>`
+        : `<div class="pr">${av(p.id, 's')}<span class="n">${esc(pname(p.id))}${paid(p.id)}</span><span class="v num">${fmt(tot)}</span></div>`);
+    }
+    return rows.join('');
+  }
+  return people().filter(p => p.id in sh).map(p => `<div class="pr">${av(p.id, 's')}<span class="n">${esc(pname(p.id))}${paid(p.id)}</span><span class="v num">${fmt(sh[p.id])}</span></div>`).join('');
 }
 const refreshItem = i => { const el = document.getElementById('it-t-' + i); if (el) el.innerHTML = lineTotalHtml(ED.items[i]); refreshPreview(); };
 const refreshPreview = () => {

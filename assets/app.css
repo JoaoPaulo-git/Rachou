@@ -234,6 +234,8 @@ label.f{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:70
 .preview{background:var(--sunk);border-radius:12px;padding:12px 14px}
 .preview .pr{display:flex;align-items:center;gap:8px;padding:5px 0}
 .preview .pr .n{flex:1;min-width:0}
+.preview .pr .avs{display:inline-flex}
+.preview .pr .avs > * + *{margin-left:-8px;box-shadow:0 0 0 2px var(--sunk)}
 .preview .pr .v{font-family:var(--f-mono);font-weight:700}
 .err{color:var(--neg);font-size:13px;font-weight:700}
 .pixbox{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--pos-soft);border-radius:12px;padding:10px 12px}
