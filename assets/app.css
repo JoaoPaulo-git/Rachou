@@ -214,7 +214,10 @@ label.f{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:70
 .drop:hover{border-color:var(--accent)}
 .drop strong{color:var(--accent-ink);font-size:15px}
 .it{display:flex;flex-direction:column;gap:6px;padding:9px 0;border-bottom:1px dashed var(--line)}
-.it .l1{display:grid;grid-template-columns:minmax(0,1fr) 92px auto;gap:6px;align-items:center}
+.it .l1{display:grid;grid-template-columns:minmax(0,1fr) 36px auto 76px auto;gap:4px;align-items:center}
+.it .l1 .x{color:var(--muted);font-size:12px}
+.it input.qt{text-align:center}
+.it .l2 .lt{margin-left:auto}
 .it input{font-family:var(--f-mono);font-size:13px;border:1px solid transparent;background:transparent;border-radius:6px;padding:5px 6px;width:100%;color:var(--ink)}
 .it input:hover{border-color:var(--line)}
 .it input:focus{border-color:var(--accent);outline:0;background:var(--surface)}

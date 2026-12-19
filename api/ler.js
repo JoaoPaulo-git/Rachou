@@ -12,10 +12,10 @@ const MAX_IMAGEM_B64 = 5_500_000; // ~4 MB de imagem; o app já reduz as fotos p
 
 const PROMPT_CUPOM = `Leia a foto deste cupom fiscal brasileiro (supermercado, NFC-e ou similar) e extraia os itens comprados.
 Responda somente com JSON neste formato:
-{"loja": "Nome curto da loja ou null", "data": "AAAA-MM-DD ou null", "total": 123.45, "itens": [{"nome": "Cerveja lata 350ml x6", "valor": 29.94}]}
+{"loja": "Nome curto da loja ou null", "data": "AAAA-MM-DD ou null", "total": 123.45, "itens": [{"nome": "Cerveja lata 350ml", "qtd": 6, "valor": 29.94}]}
 Regras:
 - "valor" é o valor total da linha em reais (quantidade × preço unitário), já com o desconto do item se o cupom mostrar o desconto logo abaixo.
-- Se a quantidade for maior que 1, inclua no nome (ex.: "x6" ou "1,2kg").
+- "qtd" é a quantidade de unidades da linha (número inteiro, 1 se for uma só). Para produto vendido por peso (kg), use 1 e ponha o peso no nome (ex.: "Picanha 1,2kg").
 - "total" é o valor final pago (VALOR A PAGAR / TOTAL R$).
 - "loja" é o nome fantasia da loja (ex.: "Supermercado Angeloni"), não o tipo de documento nem o CNPJ.
 - Nomes legíveis, sem códigos de produto, com capitalização normal em português.

@@ -105,6 +105,10 @@ function computeShares(e){
   }
   return allocate(e.total, weightsFor(ps, e.by));
 }
+// Quantidade de um item (1 nos itens antigos, que só têm o valor da linha) e preço unitário.
+// "price" continua sendo o valor total da linha: é ele que entra na soma e na divisão.
+const itemQty = it => Math.max(1, Math.floor(Number(it?.qty)) || 1);
+const itemUnit = it => it?.unit > 0 ? it.unit : Math.round((it?.price || 0) / itemQty(it));
 const itemsSum = e => (e.items || []).reduce((a, it) => a + (it.price || 0), 0);
 const sharesCache = new Map();
 function sharesOf(e){ const k = JSON.stringify(e) + people().length + couples().length; if (!sharesCache.has(k)) sharesCache.set(k, computeShares(e)); return sharesCache.get(k); }
@@ -709,17 +713,21 @@ function receiptBlock(inExp){
       ${head}
       ${ED.items.map((it, i) => `<div class="it">
         <div class="l1"><input id="it-n-${i}" data-i="${i}" data-f="name" value="${esc(it.name)}" placeholder="Item" aria-label="Nome do item">
-          <input id="it-p-${i}" class="pr num" data-i="${i}" data-f="price" inputmode="decimal" value="${esc(it.priceTxt ?? moneyIn(it.price))}" placeholder="0,00" aria-label="Valor do item">
+          <input id="it-q-${i}" class="qt num" data-i="${i}" data-f="qty" inputmode="numeric" value="${esc(it.qtyTxt ?? String(itemQty(it)))}" placeholder="1" aria-label="Quantidade" data-tip="Quantidade">
+          <span class="x" aria-hidden="true">×</span>
+          <input id="it-p-${i}" class="pr num" data-i="${i}" data-f="price" inputmode="decimal" value="${esc(it.priceTxt ?? moneyIn(itemUnit(it)))}" placeholder="0,00" aria-label="Valor de cada unidade">
           <button class="rmx" data-a="it-rm" data-i="${i}" aria-label="Remover item">×</button></div>
         <div class="l2">${inExp.map(pid => { const p = person(pid); return `<button class="mini" style="--c:var(--p${colorOf(pid)})" aria-pressed="${it.people.includes(pid)}" data-a="it-person" data-i="${i}" data-id="${esc(pid)}" data-tip="${esc(pname(pid) + (prof(pid).obs ? " · " + prof(pid).obs : ""))}">${esc(initials(pname(pid)))}</button>`; }).join('')}
-          ${it.people.length < inExp.length ? `<span class="note">· ${it.people.length} de ${inExp.length}</span>` : ''}</div>
+          ${it.people.length < inExp.length ? `<span class="note">· ${it.people.length} de ${inExp.length}</span>` : ''}
+          <span class="note num lt" id="it-t-${i}">${lineTotalHtml(it)}</span></div>
       </div>`).join('')}
       <div class="row" style="margin-top:10px"><button class="btn sm fit" data-a="it-add">+ Item</button></div>
       <div id="ed-sum">${sumHtml()}</div>
     </div>
-    ${ED.items.length ? `<p class="note" style="margin:0">Toque nas iniciais para tirar quem não consumiu o item. Cada item é dividido igual entre quem ficou marcado.</p>` : ''}
+    ${ED.items.length ? `<p class="note" style="margin:0">Comprou mais de um? Ponha a quantidade e o valor de cada unidade; o total da linha é calculado. Toque nas iniciais para tirar quem não consumiu o item. Cada item é dividido igual entre quem ficou marcado.</p>` : ''}
   </div>`;
 }
+function lineTotalHtml(it){ return itemQty(it) > 1 ? `${itemQty(it)} × ${fmt(itemUnit(it))} = <b>${fmt(it.price)}</b>` : ''; }
 function sumHtml(){
   if (!ED.items.length) return '';
   const sum = itemsSum(ED), tot = edTotal(), diff = tot - sum;
@@ -731,6 +739,7 @@ function previewHtml(){
   if (!Object.keys(sh).length) return `<div class="note">Informe o valor e quem participa.</div>`;
   return people().filter(p => p.id in sh).map(p => `<div class="pr">${av(p.id, 's')}<span class="n">${esc(pname(p.id))}${p.id === ED.payer ? ' <span class="muted">(pagou)</span>' : ''}</span><span class="v num">${fmt(sh[p.id])}</span></div>`).join('');
 }
+const refreshItem = i => { const el = document.getElementById('it-t-' + i); if (el) el.innerHTML = lineTotalHtml(ED.items[i]); refreshPreview(); };
 const refreshPreview = () => {
   const el = document.getElementById('ed-preview'); if (el) el.innerHTML = previewHtml();
   const s = document.getElementById('ed-sum'); if (s) s.innerHTML = sumHtml();
@@ -903,9 +912,12 @@ async function readReceipt(){
   const ed = ED; ed.reading = true; ed.readErr = null; ed.ctl = new AbortController(); renderSheet();
   try {
     const r = await lerIA('cupom', {image:ed.file, signal:ed.ctl.signal});
-    const items = (Array.isArray(r?.itens) ? r.itens : []).map(x => ({
-      id:uid(), name:String(x?.nome || 'Item').slice(0, 80), price:Math.max(0, Math.round(Number(x?.valor) * 100) || 0), people:ed.people.filter(person),
-    })).filter(it => it.price > 0);
+    const items = (Array.isArray(r?.itens) ? r.itens : []).map(x => {
+      const price = Math.max(0, Math.round(Number(x?.valor) * 100) || 0), q = Math.floor(Number(x?.qtd));
+      const it = {id:uid(), name:String(x?.nome || 'Item').slice(0, 80), price, people:ed.people.filter(person)};
+      if (q > 1 && q < 1000){ it.qty = q; it.unit = Math.round(price / q); }
+      return it;
+    }).filter(it => it.price > 0);
     if (!items.length) throw {code:'no_items'};
     ed.items = items;
     if (Number(r.total) > 0){ ed.total = Math.round(Number(r.total) * 100); ed.totalTxt = moneyIn(ed.total); }
@@ -929,7 +941,11 @@ async function saveExpenseSheet(){
     title:(e.title || '').trim() || (e.mode === 'itens' ? 'Mercado' : 'Despesa'), total, payer:e.payer, date:e.date || today(),
     mode:e.mode, by:e.by || 'pessoa', people:ps, createdAt:e.createdAt || Date.now(),
   };
-  if (e.mode === 'itens') out.items = e.items.map(it => ({id:it.id, name:it.name || 'Item', price:it.price || 0, people:it.people}));
+  if (e.mode === 'itens') out.items = e.items.map(it => {
+    const o = {id:it.id, name:it.name || 'Item', price:it.price || 0, people:it.people};
+    if (itemQty(it) > 1){ o.qty = itemQty(it); o.unit = itemUnit(it); }
+    return o;
+  });
   if (e.receiptPath) out.receiptPath = e.receiptPath;
   if (e.store) out.store = e.store;
   if (e.stay) out.stay = true;
@@ -1014,7 +1030,8 @@ document.addEventListener('click', async ev => {
     case 'li-launch': {
       const done = d.list.filter(x => x.done && !x.expenseId);
       openExpense(null, {mode:'itens', title:'Mercado', fromList:done.map(x => x.id),
-        items:done.map(x => ({id:uid(), name:x.text + (x.qty ? ' · ' + x.qty : ''), price:0, people:people().map(p => p.id)}))});
+        items:done.map(x => { const q = /^\d{1,3}$/.test(String(x.qty || '').trim()) ? +x.qty : 0;
+          return {id:uid(), name:x.text + (x.qty && !(q > 1) ? ' · ' + x.qty : ''), price:0, ...(q > 1 ? {qty:q, unit:0} : {}), people:people().map(p => p.id)}; })});
       break;
     }
 
@@ -1112,7 +1129,12 @@ document.addEventListener('input', ev => {
     if (t.id === 'ed-title') ED.title = t.value;
     else if (t.id === 'ed-total'){ ED.totalTxt = t.value; ED.total = parseMoney(t.value); refreshPreview(); }
     else if (t.dataset.f === 'name') ED.items[+t.dataset.i].name = t.value;
-    else if (t.dataset.f === 'price'){ const it = ED.items[+t.dataset.i]; it.priceTxt = t.value; it.price = parseMoney(t.value); refreshPreview(); }
+    else if (t.dataset.f === 'price'){ const it = ED.items[+t.dataset.i]; it.priceTxt = t.value; it.unit = parseMoney(t.value); it.price = it.unit * itemQty(it); refreshItem(+t.dataset.i); }
+    else if (t.dataset.f === 'qty'){
+      const it = ED.items[+t.dataset.i], unit = itemUnit(it);
+      t.value = t.value.replace(/\D/g, '').slice(0, 3); it.qtyTxt = t.value;
+      it.qty = Math.max(1, +t.value || 1); it.unit = unit; it.price = unit * it.qty; refreshItem(+t.dataset.i);
+    }
   } else if (ED.kind === 'pay'){
     if (t.id === 'pay-amount') ED.amountTxt = t.value;
   } else if (ED.kind === 'stay'){
