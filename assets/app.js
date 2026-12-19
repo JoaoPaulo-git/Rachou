@@ -670,7 +670,7 @@ function expSheet(){
         <button aria-pressed="${ED.mode === 'simples'}" data-a="ed-mode" data-v="simples">Valor único</button>
         <button aria-pressed="${ED.mode === 'itens'}" data-a="ed-mode" data-v="itens">Itens do cupom</button>
       </div>
-      <label class="f">Descrição<input class="in" id="ed-title" data-autofocus value="${esc(ED.title)}" placeholder="${ED.mode === 'itens' ? 'Ex.: Mercado dia 1' : 'Ex.: Sorvete, gasolina, jantar'}"></label>
+      <label class="f">Descrição<input class="in" id="ed-title" ${ED.isNew ? "data-autofocus" : ""} value="${esc(ED.title)}" placeholder="${ED.mode === 'itens' ? 'Ex.: Mercado dia 1' : 'Ex.: Sorvete, gasolina, jantar'}"></label>
       <div class="row">
         <label class="f">Valor total (R$)<input class="in mono num" id="ed-total" inputmode="decimal" value="${esc(ED.totalTxt)}" placeholder="${ED.mode === 'itens' ? moneyIn(itemsSum(ED)) || '0,00' : '0,00'}"></label>
         <label class="f">Quem pagou<select class="in" id="ed-payer">${ps.map(p => `<option value="${esc(p.id)}" ${p.id === ED.payer ? 'selected' : ''}>${esc(pname(p.id))}</option>`).join('')}</select></label>
