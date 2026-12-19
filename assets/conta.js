@@ -237,6 +237,8 @@ function openSheet(kind, st){ closeSheet(); ED = {kind, ...st}; renderSheet(true
 /* ---------- ações de conta ---------- */
 function authErr(e){
   const m = String(e?.message || e || ''), s = e?.status;
+  console.warn('Supabase Auth:', s, m);
+  if (/error sending|sending.*email|smtp/i.test(m)) return 'O servidor não conseguiu enviar o e-mail agora. Avise quem cuida do Rachou: o envio de e-mails (SMTP) no Supabase precisa ser configurado.';
   if (/invalid login credentials/i.test(m)) return 'E-mail ou senha incorretos.';
   if (/email not confirmed/i.test(m)) return 'Confirme seu e-mail antes de entrar: procure a mensagem de confirmação na sua caixa de entrada.';
   if (/already registered|already exists/i.test(m)) return 'Já existe uma conta com esse e-mail. Entre ou recupere a senha.';
