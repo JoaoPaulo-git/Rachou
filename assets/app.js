@@ -41,6 +41,7 @@ const S = {
   demo:null, tab:'inicio', settleBy:'pessoa', settleView:'detalhe', me:null,
 };
 const IMG_TYPES = 'image/jpeg,image/png,image/webp';
+const MAX_FOTOS_CUPOM = 5;   // cupom comprido: uma foto por parte
 const photoUrl = path => path && S.sb ? S.sb.storage.from('fotos').getPublicUrl(path).data.publicUrl : null;
 const SHEETS = {};       // folhas extras registradas em conta.js
 let ED = null;           // folha aberta: {kind:'exp'|'pay'|'stay', ...}
@@ -105,6 +106,10 @@ function computeShares(e){
   }
   return allocate(e.total, weightsFor(ps, e.by));
 }
+// Quantidade de um item (1 nos itens antigos, que só têm o valor da linha) e preço unitário.
+// "price" continua sendo o valor total da linha: é ele que entra na soma e na divisão.
+const itemQty = it => Math.max(1, Math.floor(Number(it?.qty)) || 1);
+const itemUnit = it => it?.unit > 0 ? it.unit : Math.round((it?.price || 0) / itemQty(it));
 const itemsSum = e => (e.items || []).reduce((a, it) => a + (it.price || 0), 0);
 const sharesCache = new Map();
 function sharesOf(e){ const k = JSON.stringify(e) + people().length + couples().length; if (!sharesCache.has(k)) sharesCache.set(k, computeShares(e)); return sharesCache.get(k); }
@@ -235,9 +240,11 @@ async function blobToB64(blob){
   return new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = fail; r.readAsDataURL(blob); });
 }
 // Leitura de cupom ou reserva: a função /api/ler chama o Claude no servidor.
-async function lerIA(kind, {image, text, signal}){
+async function lerIA(kind, {image, images, text, signal}){
   const body = {trip:S.tripId, kind, text:text || undefined};
-  if (image) body.image = {media_type:image.type || 'image/jpeg', data:await blobToB64(image)};
+  const b64 = async b => ({media_type:b.type || 'image/jpeg', data:await blobToB64(b)});
+  if (images) body.images = await Promise.all(images.map(b64));
+  else if (image) body.image = await b64(image);
   const {data:{session}} = await S.sb.auth.getSession();
   const r = await fetch('/api/ler', {method:'POST', signal, body:JSON.stringify(body),
     headers:{'content-type':'application/json', authorization:'Bearer ' + (session?.access_token || '')}});
@@ -621,6 +628,7 @@ function usedIds(){
 function closeSheet(){
   if (ED?.ctl) ED.ctl.abort();
   if (ED?.fileUrl) URL.revokeObjectURL(ED.fileUrl);
+  (ED?.files || []).forEach(f => URL.revokeObjectURL(f.url));
   if (ED?.coverUrl) URL.revokeObjectURL(ED.coverUrl);
   ED = null; document.getElementById('sheet').innerHTML = ''; hideTip();
 }
@@ -646,6 +654,9 @@ function openExpense(id, preset){
     mode:'simples', by:'pessoa', people:people().map(p => p.id), items:[], createdAt:Date.now(), ...(preset || {}),
   };
   ED.items = ED.items || [];
+  // fotos do cupom: as já guardadas (receiptPaths; as despesas antigas só têm receiptPath) e as novas, ainda no aparelho
+  ED.receiptPaths = ED.receiptPaths || (ED.receiptPath ? [ED.receiptPath] : []);
+  ED.files = [];
   ED.totalTxt = moneyIn(ED.total);
   renderSheet(true);
 }
@@ -677,7 +688,7 @@ function expSheet(){
         </div>
         ${ED.by === 'grupo' ? `<p class="note" style="margin:0">Cada casal paga uma cota; quem está sozinho paga uma cota.</p>` : ''}
       </div>` : receiptBlock(inExp)}
-      <div class="preview"><div class="eyebrow" style="margin-bottom:4px">Quanto fica pra cada um</div><div id="ed-preview">${previewHtml()}</div></div>
+      <div class="preview"><div class="eyebrow" style="margin-bottom:4px">${ED.mode === 'simples' && ED.by === 'grupo' ? 'Quanto fica pra cada casal' : 'Quanto fica pra cada um'}</div><div id="ed-preview">${previewHtml()}</div></div>
     </div>
     <footer>
       ${!ED.isNew ? (ED.confirmDel ? `<span class="err">Apagar de vez?</span><button class="btn sm danger" data-a="ed-del-yes">Apagar</button><button class="btn sm" data-a="ed-del-no">Não</button>` : `<button class="btn sm ghost" data-a="ed-del" style="color:var(--neg)">Apagar despesa</button>`) : ''}
@@ -689,37 +700,46 @@ function expSheet(){
 }
 function expSets(){ const ps = people(); return [ps.map(p => p.id), ...couples().map(g => g.members), ...circles().map(g => g.members.filter(person))]; }
 function receiptBlock(inExp){
-  const img = ED.fileUrl || photoUrl(ED.receiptPath);
-  const canRead = S.ai;
-  const head = img ? `<div class="rh"><img src="${esc(img)}" alt="Foto do cupom fiscal">
-      <div class="t">${ED.reading ? `<div class="reading"><span class="dots"><i></i><i></i><i></i></span>Claude está lendo o cupom…</div>`
-        : `<div><b>${esc(ED.store || 'Cupom anexado')}</b></div><div class="note">${ED.items.length} itens</div>`}
+  const canRead = S.ai, nf = ED.files.length;
+  const fotos = [...ED.receiptPaths.map((p, i) => ({url:photoUrl(p), k:'p' + i})), ...ED.files.map((f, i) => ({url:f.url, k:'f' + i}))].filter(x => x.url);
+  const n = fotos.length;
+  const head = n ? `<div class="rh">
+      <div class="thumbs">${fotos.map((f, i) => `<span class="th"><img src="${esc(f.url)}" alt="Foto ${i + 1} do cupom fiscal">${n > 1 ? `<span class="nb">${i + 1}</span>` : ''}
+          ${ED.reading ? '' : `<button class="rmx" data-a="ed-photo-rm" data-k="${f.k}" aria-label="Tirar a foto ${i + 1}">×</button>`}</span>`).join('')}
+        ${n < MAX_FOTOS_CUPOM && !ED.reading ? `<button class="th add" data-a="ed-pick" aria-label="Adicionar outra foto do mesmo cupom"><b>+</b><small>Foto</small></button>` : ''}</div>
+      <div class="t">${ED.reading ? `<div class="reading"><span class="dots"><i></i><i></i><i></i></span>Claude está lendo ${nf > 1 ? `as ${nf} fotos do cupom` : 'o cupom'}…</div>`
+        : `<div><b>${esc(ED.store || 'Cupom anexado')}</b></div><div class="note">${ED.items.length} itens${n > 1 ? ` · ${n} fotos` : ''}</div>`}
         ${ED.readErr ? `<div class="err">${esc(ED.readErr)}</div>` : ''}
         <div class="row" style="margin-top:6px;gap:6px">
-          ${ED.file && canRead && !ED.reading ? `<button class="btn sm fit" data-a="ed-read">${ED.items.length ? 'Ler de novo' : 'Ler itens'}</button>` : ''}
+          ${nf && canRead && !ED.reading ? `<button class="btn sm fit" data-a="ed-read">${ED.items.length ? 'Ler de novo' : 'Ler itens'}${nf > 1 ? ` (${nf} fotos)` : ''}</button>` : ''}
           ${ED.reading ? `<button class="btn sm fit" data-a="ed-stop">Parar</button>` : ''}
-          <button class="btn sm ghost fit" data-a="ed-pick">Trocar foto</button>
-        </div></div></div>`
+        </div></div>
+      ${n === 1 && !ED.reading ? `<p class="note" style="margin:0;flex-basis:100%">Cupom comprido? Tire uma foto de cada parte, de cima para baixo, deixando um pedacinho repetido entre elas, e toque em <b>+ Foto</b>. ${canRead ? 'Depois, <b>Ler de novo</b> lê todas juntas.' : ''}</p>` : ''}
+    </div>`
     : `<button class="drop" data-a="ed-pick"><strong>Anexar foto do cupom fiscal</strong>
         <span class="note">${canRead ? 'Claude lê os itens e valores pra você. Depois é só marcar quem consumiu o quê.' : 'A leitura automática não está disponível aqui; a foto fica anexada e você lança os itens abaixo.'}</span></button>`;
   return `<div class="fl">
     <span class="eyebrow">Cupom e itens</span>
-    <input type="file" id="ed-file" accept="${IMG_TYPES}" hidden>
+    <input type="file" id="ed-file" accept="${IMG_TYPES}" multiple hidden>
     <div class="receipt">
       ${head}
       ${ED.items.map((it, i) => `<div class="it">
         <div class="l1"><input id="it-n-${i}" data-i="${i}" data-f="name" value="${esc(it.name)}" placeholder="Item" aria-label="Nome do item">
-          <input id="it-p-${i}" class="pr num" data-i="${i}" data-f="price" inputmode="decimal" value="${esc(it.priceTxt ?? moneyIn(it.price))}" placeholder="0,00" aria-label="Valor do item">
+          <input id="it-q-${i}" class="qt num" data-i="${i}" data-f="qty" inputmode="numeric" value="${esc(it.qtyTxt ?? String(itemQty(it)))}" placeholder="1" aria-label="Quantidade" data-tip="Quantidade">
+          <span class="x" aria-hidden="true">×</span>
+          <input id="it-p-${i}" class="pr num" data-i="${i}" data-f="price" inputmode="decimal" value="${esc(it.priceTxt ?? moneyIn(itemUnit(it)))}" placeholder="0,00" aria-label="Valor de cada unidade">
           <button class="rmx" data-a="it-rm" data-i="${i}" aria-label="Remover item">×</button></div>
         <div class="l2">${inExp.map(pid => { const p = person(pid); return `<button class="mini" style="--c:var(--p${colorOf(pid)})" aria-pressed="${it.people.includes(pid)}" data-a="it-person" data-i="${i}" data-id="${esc(pid)}" data-tip="${esc(pname(pid) + (prof(pid).obs ? " · " + prof(pid).obs : ""))}">${esc(initials(pname(pid)))}</button>`; }).join('')}
-          ${it.people.length < inExp.length ? `<span class="note">· ${it.people.length} de ${inExp.length}</span>` : ''}</div>
+          ${it.people.length < inExp.length ? `<span class="note">· ${it.people.length} de ${inExp.length}</span>` : ''}
+          <span class="note num lt" id="it-t-${i}">${lineTotalHtml(it)}</span></div>
       </div>`).join('')}
       <div class="row" style="margin-top:10px"><button class="btn sm fit" data-a="it-add">+ Item</button></div>
       <div id="ed-sum">${sumHtml()}</div>
     </div>
-    ${ED.items.length ? `<p class="note" style="margin:0">Toque nas iniciais para tirar quem não consumiu o item. Cada item é dividido igual entre quem ficou marcado.</p>` : ''}
+    ${ED.items.length ? `<p class="note" style="margin:0">Comprou mais de um? Ponha a quantidade e o valor de cada unidade; o total da linha é calculado. Toque nas iniciais para tirar quem não consumiu o item. Cada item é dividido igual entre quem ficou marcado.</p>` : ''}
   </div>`;
 }
+function lineTotalHtml(it){ return itemQty(it) > 1 ? `${itemQty(it)} × ${fmt(itemUnit(it))} = <b>${fmt(it.price)}</b>` : ''; }
 function sumHtml(){
   if (!ED.items.length) return '';
   const sum = itemsSum(ED), tot = edTotal(), diff = tot - sum;
@@ -729,8 +749,24 @@ function sumHtml(){
 function previewHtml(){
   const sh = computeShares({...ED, total:edTotal()});
   if (!Object.keys(sh).length) return `<div class="note">Informe o valor e quem participa.</div>`;
-  return people().filter(p => p.id in sh).map(p => `<div class="pr">${av(p.id, 's')}<span class="n">${esc(pname(p.id))}${p.id === ED.payer ? ' <span class="muted">(pagou)</span>' : ''}</span><span class="v num">${fmt(sh[p.id])}</span></div>`).join('');
+  const paid = id => id === ED.payer ? ' <span class="muted">(pagou)</span>' : '';
+  if (ED.mode === 'simples' && ED.by === 'grupo'){
+    // por casal: uma linha por casal com o valor somado; quem está sozinho aparece sozinho
+    const rows = [], seen = new Set();
+    for (const p of people()){
+      if (!(p.id in sh) || seen.has(p.id)) continue;
+      const g = groupOf(p.id), ms = g ? g.members.filter(m => m in sh) : [p.id];
+      ms.forEach(m => seen.add(m));
+      const tot = ms.reduce((a, m) => a + sh[m], 0);
+      rows.push(ms.length > 1
+        ? `<div class="pr"><span class="avs">${ms.map(m => av(m, 's')).join('')}</span><span class="n">${esc(groupName(g))}${ms.includes(ED.payer) ? ` <span class="muted">(${esc(pname(ED.payer))} pagou)</span>` : ''}</span><span class="v num">${fmt(tot)}</span></div>`
+        : `<div class="pr">${av(p.id, 's')}<span class="n">${esc(pname(p.id))}${paid(p.id)}</span><span class="v num">${fmt(tot)}</span></div>`);
+    }
+    return rows.join('');
+  }
+  return people().filter(p => p.id in sh).map(p => `<div class="pr">${av(p.id, 's')}<span class="n">${esc(pname(p.id))}${paid(p.id)}</span><span class="v num">${fmt(sh[p.id])}</span></div>`).join('');
 }
+const refreshItem = i => { const el = document.getElementById('it-t-' + i); if (el) el.innerHTML = lineTotalHtml(ED.items[i]); refreshPreview(); };
 const refreshPreview = () => {
   const el = document.getElementById('ed-preview'); if (el) el.innerHTML = previewHtml();
   const s = document.getElementById('ed-sum'); if (s) s.innerHTML = sumHtml();
@@ -899,13 +935,18 @@ async function shrink(file, max = 2000){
   } catch { return file; }
 }
 async function readReceipt(){
-  if (!ED?.file || !S.ai) return;
+  if (!ED?.files?.length || !S.ai) return;
   const ed = ED; ed.reading = true; ed.readErr = null; ed.ctl = new AbortController(); renderSheet();
   try {
-    const r = await lerIA('cupom', {image:ed.file, signal:ed.ctl.signal});
-    const items = (Array.isArray(r?.itens) ? r.itens : []).map(x => ({
-      id:uid(), name:String(x?.nome || 'Item').slice(0, 80), price:Math.max(0, Math.round(Number(x?.valor) * 100) || 0), people:ed.people.filter(person),
-    })).filter(it => it.price > 0);
+    // o Claude reduz as imagens para cerca de 1600 px de qualquer jeito: mandar nesse tamanho deixa várias fotos caberem numa leitura
+    const images = await Promise.all(ed.files.map(f => shrink(f.file, 1600)));
+    const r = await lerIA('cupom', {images, signal:ed.ctl.signal});
+    const items = (Array.isArray(r?.itens) ? r.itens : []).map(x => {
+      const price = Math.max(0, Math.round(Number(x?.valor) * 100) || 0), q = Math.floor(Number(x?.qtd));
+      const it = {id:uid(), name:String(x?.nome || 'Item').slice(0, 80), price, people:ed.people.filter(person)};
+      if (q > 1 && q < 1000){ it.qty = q; it.unit = Math.round(price / q); }
+      return it;
+    }).filter(it => it.price > 0);
     if (!items.length) throw {code:'no_items'};
     ed.items = items;
     if (Number(r.total) > 0){ ed.total = Math.round(Number(r.total) * 100); ed.totalTxt = moneyIn(ed.total); }
@@ -924,13 +965,20 @@ async function saveExpenseSheet(){
   if (!(total > 0)){ e.saveErr = 'Informe o valor.'; return renderSheet(); }
   if (!ps.length){ e.saveErr = 'Escolha quem participa.'; return renderSheet(); }
   e.saving = true; e.saveErr = null; renderSheet();
-  if (e.file){ const p = await uploadPhoto(e.file); if (p) e.receiptPath = p; }
+  for (const f of e.files || []){ if (f.path) continue; const p = await uploadPhoto(f.file); if (p){ f.path = p; e.receiptPaths.push(p); } }
+  e.files = (e.files || []).filter(f => !f.path);
+  e.receiptPath = e.receiptPaths[0];
   const out = {
     title:(e.title || '').trim() || (e.mode === 'itens' ? 'Mercado' : 'Despesa'), total, payer:e.payer, date:e.date || today(),
     mode:e.mode, by:e.by || 'pessoa', people:ps, createdAt:e.createdAt || Date.now(),
   };
-  if (e.mode === 'itens') out.items = e.items.map(it => ({id:it.id, name:it.name || 'Item', price:it.price || 0, people:it.people}));
+  if (e.mode === 'itens') out.items = e.items.map(it => {
+    const o = {id:it.id, name:it.name || 'Item', price:it.price || 0, people:it.people};
+    if (itemQty(it) > 1){ o.qty = itemQty(it); o.unit = itemUnit(it); }
+    return o;
+  });
   if (e.receiptPath) out.receiptPath = e.receiptPath;
+  if (e.receiptPaths.length > 1) out.receiptPaths = e.receiptPaths;
   if (e.store) out.store = e.store;
   if (e.stay) out.stay = true;
   const ok = await put('despesas', e.id, out);
@@ -1014,7 +1062,8 @@ document.addEventListener('click', async ev => {
     case 'li-launch': {
       const done = d.list.filter(x => x.done && !x.expenseId);
       openExpense(null, {mode:'itens', title:'Mercado', fromList:done.map(x => x.id),
-        items:done.map(x => ({id:uid(), name:x.text + (x.qty ? ' · ' + x.qty : ''), price:0, people:people().map(p => p.id)}))});
+        items:done.map(x => { const q = /^\d{1,3}$/.test(String(x.qty || '').trim()) ? +x.qty : 0;
+          return {id:uid(), name:x.text + (x.qty && !(q > 1) ? ' · ' + x.qty : ''), price:0, ...(q > 1 ? {qty:q, unit:0} : {}), people:people().map(p => p.id)}; })});
       break;
     }
 
@@ -1084,6 +1133,12 @@ document.addEventListener('click', async ev => {
     }
     case 'ed-pick': document.getElementById('ed-file')?.click(); break;
     case 'ed-read': readReceipt(); break;
+    case 'ed-photo-rm': {
+      const k = el.dataset.k, i = +k.slice(1);
+      if (k[0] === 'p') ED.receiptPaths.splice(i, 1);
+      else { URL.revokeObjectURL(ED.files[i].url); ED.files.splice(i, 1); }
+      renderSheet(); break;
+    }
     case 'ed-stop': ED.ctl?.abort(); break;
     case 'it-add': ED.items.push({id:uid(), name:'', price:0, people:ED.people.filter(person)}); renderSheet(); document.getElementById('it-n-' + (ED.items.length - 1))?.focus(); break;
     case 'it-rm': ED.items.splice(+el.dataset.i, 1); renderSheet(); break;
@@ -1112,7 +1167,12 @@ document.addEventListener('input', ev => {
     if (t.id === 'ed-title') ED.title = t.value;
     else if (t.id === 'ed-total'){ ED.totalTxt = t.value; ED.total = parseMoney(t.value); refreshPreview(); }
     else if (t.dataset.f === 'name') ED.items[+t.dataset.i].name = t.value;
-    else if (t.dataset.f === 'price'){ const it = ED.items[+t.dataset.i]; it.priceTxt = t.value; it.price = parseMoney(t.value); refreshPreview(); }
+    else if (t.dataset.f === 'price'){ const it = ED.items[+t.dataset.i]; it.priceTxt = t.value; it.unit = parseMoney(t.value); it.price = it.unit * itemQty(it); refreshItem(+t.dataset.i); }
+    else if (t.dataset.f === 'qty'){
+      const it = ED.items[+t.dataset.i], unit = itemUnit(it);
+      t.value = t.value.replace(/\D/g, '').slice(0, 3); it.qtyTxt = t.value;
+      it.qty = Math.max(1, +t.value || 1); it.unit = unit; it.price = unit * it.qty; refreshItem(+t.dataset.i);
+    }
   } else if (ED.kind === 'pay'){
     if (t.id === 'pay-amount') ED.amountTxt = t.value;
   } else if (ED.kind === 'stay'){
@@ -1137,12 +1197,15 @@ document.addEventListener('change', async ev => {
   if (ED?.kind === 'exp'){
     if (t.id === 'ed-payer'){ ED.payer = t.value; refreshPreview(); }
     else if (t.id === 'ed-date') ED.date = t.value;
-    else if (t.id === 'ed-file' && t.files?.[0]){
-      const f = await shrink(t.files[0]);
-      if (ED.fileUrl) URL.revokeObjectURL(ED.fileUrl);
-      ED.file = f; ED.fileUrl = URL.createObjectURL(f); ED.readErr = null;
-      renderSheet();
-      if (S.ai) readReceipt();
+    else if (t.id === 'ed-file' && t.files?.length){
+      const ed = ED, first = !ed.files.length && !ed.receiptPaths.length;
+      const room = MAX_FOTOS_CUPOM - ed.files.length - ed.receiptPaths.length;
+      const picked = [...t.files]; t.value = '';
+      if (picked.length > room) toast(`Cabem até ${MAX_FOTOS_CUPOM} fotos por cupom.`);
+      for (const raw of picked.slice(0, Math.max(0, room))){ const f = await shrink(raw); ed.files.push({file:f, url:URL.createObjectURL(f)}); }
+      if (ED !== ed) return;
+      ed.readErr = null; renderSheet();
+      if (S.ai && first) readReceipt();   // na primeira foto já lê; ao juntar mais partes, "Ler de novo" lê todas
     }
     return;
   }
