@@ -41,6 +41,7 @@ const S = {
   demo:null, tab:'inicio', settleBy:'pessoa', settleView:'detalhe', me:null,
 };
 const IMG_TYPES = 'image/jpeg,image/png,image/webp';
+const MAX_FOTOS_CUPOM = 5;   // cupom comprido: uma foto por parte
 const photoUrl = path => path && S.sb ? S.sb.storage.from('fotos').getPublicUrl(path).data.publicUrl : null;
 const SHEETS = {};       // folhas extras registradas em conta.js
 let ED = null;           // folha aberta: {kind:'exp'|'pay'|'stay', ...}
@@ -239,9 +240,11 @@ async function blobToB64(blob){
   return new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = fail; r.readAsDataURL(blob); });
 }
 // Leitura de cupom ou reserva: a função /api/ler chama o Claude no servidor.
-async function lerIA(kind, {image, text, signal}){
+async function lerIA(kind, {image, images, text, signal}){
   const body = {trip:S.tripId, kind, text:text || undefined};
-  if (image) body.image = {media_type:image.type || 'image/jpeg', data:await blobToB64(image)};
+  const b64 = async b => ({media_type:b.type || 'image/jpeg', data:await blobToB64(b)});
+  if (images) body.images = await Promise.all(images.map(b64));
+  else if (image) body.image = await b64(image);
   const {data:{session}} = await S.sb.auth.getSession();
   const r = await fetch('/api/ler', {method:'POST', signal, body:JSON.stringify(body),
     headers:{'content-type':'application/json', authorization:'Bearer ' + (session?.access_token || '')}});
@@ -625,6 +628,7 @@ function usedIds(){
 function closeSheet(){
   if (ED?.ctl) ED.ctl.abort();
   if (ED?.fileUrl) URL.revokeObjectURL(ED.fileUrl);
+  (ED?.files || []).forEach(f => URL.revokeObjectURL(f.url));
   if (ED?.coverUrl) URL.revokeObjectURL(ED.coverUrl);
   ED = null; document.getElementById('sheet').innerHTML = ''; hideTip();
 }
@@ -650,6 +654,9 @@ function openExpense(id, preset){
     mode:'simples', by:'pessoa', people:people().map(p => p.id), items:[], createdAt:Date.now(), ...(preset || {}),
   };
   ED.items = ED.items || [];
+  // fotos do cupom: as já guardadas (receiptPaths; as despesas antigas só têm receiptPath) e as novas, ainda no aparelho
+  ED.receiptPaths = ED.receiptPaths || (ED.receiptPath ? [ED.receiptPath] : []);
+  ED.files = [];
   ED.totalTxt = moneyIn(ED.total);
   renderSheet(true);
 }
@@ -693,22 +700,27 @@ function expSheet(){
 }
 function expSets(){ const ps = people(); return [ps.map(p => p.id), ...couples().map(g => g.members), ...circles().map(g => g.members.filter(person))]; }
 function receiptBlock(inExp){
-  const img = ED.fileUrl || photoUrl(ED.receiptPath);
-  const canRead = S.ai;
-  const head = img ? `<div class="rh"><img src="${esc(img)}" alt="Foto do cupom fiscal">
-      <div class="t">${ED.reading ? `<div class="reading"><span class="dots"><i></i><i></i><i></i></span>Claude está lendo o cupom…</div>`
-        : `<div><b>${esc(ED.store || 'Cupom anexado')}</b></div><div class="note">${ED.items.length} itens</div>`}
+  const canRead = S.ai, nf = ED.files.length;
+  const fotos = [...ED.receiptPaths.map((p, i) => ({url:photoUrl(p), k:'p' + i})), ...ED.files.map((f, i) => ({url:f.url, k:'f' + i}))].filter(x => x.url);
+  const n = fotos.length;
+  const head = n ? `<div class="rh">
+      <div class="thumbs">${fotos.map((f, i) => `<span class="th"><img src="${esc(f.url)}" alt="Foto ${i + 1} do cupom fiscal">${n > 1 ? `<span class="nb">${i + 1}</span>` : ''}
+          ${ED.reading ? '' : `<button class="rmx" data-a="ed-photo-rm" data-k="${f.k}" aria-label="Tirar a foto ${i + 1}">×</button>`}</span>`).join('')}
+        ${n < MAX_FOTOS_CUPOM && !ED.reading ? `<button class="th add" data-a="ed-pick" aria-label="Adicionar outra foto do mesmo cupom"><b>+</b><small>Foto</small></button>` : ''}</div>
+      <div class="t">${ED.reading ? `<div class="reading"><span class="dots"><i></i><i></i><i></i></span>Claude está lendo ${nf > 1 ? `as ${nf} fotos do cupom` : 'o cupom'}…</div>`
+        : `<div><b>${esc(ED.store || 'Cupom anexado')}</b></div><div class="note">${ED.items.length} itens${n > 1 ? ` · ${n} fotos` : ''}</div>`}
         ${ED.readErr ? `<div class="err">${esc(ED.readErr)}</div>` : ''}
         <div class="row" style="margin-top:6px;gap:6px">
-          ${ED.file && canRead && !ED.reading ? `<button class="btn sm fit" data-a="ed-read">${ED.items.length ? 'Ler de novo' : 'Ler itens'}</button>` : ''}
+          ${nf && canRead && !ED.reading ? `<button class="btn sm fit" data-a="ed-read">${ED.items.length ? 'Ler de novo' : 'Ler itens'}${nf > 1 ? ` (${nf} fotos)` : ''}</button>` : ''}
           ${ED.reading ? `<button class="btn sm fit" data-a="ed-stop">Parar</button>` : ''}
-          <button class="btn sm ghost fit" data-a="ed-pick">Trocar foto</button>
-        </div></div></div>`
+        </div></div>
+      ${n === 1 && !ED.reading ? `<p class="note" style="margin:0;flex-basis:100%">Cupom comprido? Tire uma foto de cada parte, de cima para baixo, deixando um pedacinho repetido entre elas, e toque em <b>+ Foto</b>. ${canRead ? 'Depois, <b>Ler de novo</b> lê todas juntas.' : ''}</p>` : ''}
+    </div>`
     : `<button class="drop" data-a="ed-pick"><strong>Anexar foto do cupom fiscal</strong>
         <span class="note">${canRead ? 'Claude lê os itens e valores pra você. Depois é só marcar quem consumiu o quê.' : 'A leitura automática não está disponível aqui; a foto fica anexada e você lança os itens abaixo.'}</span></button>`;
   return `<div class="fl">
     <span class="eyebrow">Cupom e itens</span>
-    <input type="file" id="ed-file" accept="${IMG_TYPES}" hidden>
+    <input type="file" id="ed-file" accept="${IMG_TYPES}" multiple hidden>
     <div class="receipt">
       ${head}
       ${ED.items.map((it, i) => `<div class="it">
@@ -923,10 +935,12 @@ async function shrink(file, max = 2000){
   } catch { return file; }
 }
 async function readReceipt(){
-  if (!ED?.file || !S.ai) return;
+  if (!ED?.files?.length || !S.ai) return;
   const ed = ED; ed.reading = true; ed.readErr = null; ed.ctl = new AbortController(); renderSheet();
   try {
-    const r = await lerIA('cupom', {image:ed.file, signal:ed.ctl.signal});
+    // o Claude reduz as imagens para cerca de 1600 px de qualquer jeito: mandar nesse tamanho deixa várias fotos caberem numa leitura
+    const images = await Promise.all(ed.files.map(f => shrink(f.file, 1600)));
+    const r = await lerIA('cupom', {images, signal:ed.ctl.signal});
     const items = (Array.isArray(r?.itens) ? r.itens : []).map(x => {
       const price = Math.max(0, Math.round(Number(x?.valor) * 100) || 0), q = Math.floor(Number(x?.qtd));
       const it = {id:uid(), name:String(x?.nome || 'Item').slice(0, 80), price, people:ed.people.filter(person)};
@@ -951,7 +965,9 @@ async function saveExpenseSheet(){
   if (!(total > 0)){ e.saveErr = 'Informe o valor.'; return renderSheet(); }
   if (!ps.length){ e.saveErr = 'Escolha quem participa.'; return renderSheet(); }
   e.saving = true; e.saveErr = null; renderSheet();
-  if (e.file){ const p = await uploadPhoto(e.file); if (p) e.receiptPath = p; }
+  for (const f of e.files || []){ if (f.path) continue; const p = await uploadPhoto(f.file); if (p){ f.path = p; e.receiptPaths.push(p); } }
+  e.files = (e.files || []).filter(f => !f.path);
+  e.receiptPath = e.receiptPaths[0];
   const out = {
     title:(e.title || '').trim() || (e.mode === 'itens' ? 'Mercado' : 'Despesa'), total, payer:e.payer, date:e.date || today(),
     mode:e.mode, by:e.by || 'pessoa', people:ps, createdAt:e.createdAt || Date.now(),
@@ -962,6 +978,7 @@ async function saveExpenseSheet(){
     return o;
   });
   if (e.receiptPath) out.receiptPath = e.receiptPath;
+  if (e.receiptPaths.length > 1) out.receiptPaths = e.receiptPaths;
   if (e.store) out.store = e.store;
   if (e.stay) out.stay = true;
   const ok = await put('despesas', e.id, out);
@@ -1116,6 +1133,12 @@ document.addEventListener('click', async ev => {
     }
     case 'ed-pick': document.getElementById('ed-file')?.click(); break;
     case 'ed-read': readReceipt(); break;
+    case 'ed-photo-rm': {
+      const k = el.dataset.k, i = +k.slice(1);
+      if (k[0] === 'p') ED.receiptPaths.splice(i, 1);
+      else { URL.revokeObjectURL(ED.files[i].url); ED.files.splice(i, 1); }
+      renderSheet(); break;
+    }
     case 'ed-stop': ED.ctl?.abort(); break;
     case 'it-add': ED.items.push({id:uid(), name:'', price:0, people:ED.people.filter(person)}); renderSheet(); document.getElementById('it-n-' + (ED.items.length - 1))?.focus(); break;
     case 'it-rm': ED.items.splice(+el.dataset.i, 1); renderSheet(); break;
@@ -1174,12 +1197,15 @@ document.addEventListener('change', async ev => {
   if (ED?.kind === 'exp'){
     if (t.id === 'ed-payer'){ ED.payer = t.value; refreshPreview(); }
     else if (t.id === 'ed-date') ED.date = t.value;
-    else if (t.id === 'ed-file' && t.files?.[0]){
-      const f = await shrink(t.files[0]);
-      if (ED.fileUrl) URL.revokeObjectURL(ED.fileUrl);
-      ED.file = f; ED.fileUrl = URL.createObjectURL(f); ED.readErr = null;
-      renderSheet();
-      if (S.ai) readReceipt();
+    else if (t.id === 'ed-file' && t.files?.length){
+      const ed = ED, first = !ed.files.length && !ed.receiptPaths.length;
+      const room = MAX_FOTOS_CUPOM - ed.files.length - ed.receiptPaths.length;
+      const picked = [...t.files]; t.value = '';
+      if (picked.length > room) toast(`Cabem até ${MAX_FOTOS_CUPOM} fotos por cupom.`);
+      for (const raw of picked.slice(0, Math.max(0, room))){ const f = await shrink(raw); ed.files.push({file:f, url:URL.createObjectURL(f)}); }
+      if (ED !== ed) return;
+      ed.readErr = null; renderSheet();
+      if (S.ai && first) readReceipt();   // na primeira foto já lê; ao juntar mais partes, "Ler de novo" lê todas
     }
     return;
   }

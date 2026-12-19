@@ -1,5 +1,6 @@
 // Lê a foto de um cupom fiscal ou os dados de uma reserva com o Claude e devolve JSON.
-// Chamado pelo app em POST /api/ler com {trip, kind: "cupom" | "reserva", image?: {media_type, data}, text?}
+// Chamado pelo app em POST /api/ler com {trip, kind: "cupom" | "reserva", image?: {media_type, data}, images?: [{media_type, data}], text?}
+// (images: várias fotos do mesmo cupom comprido, de cima para baixo)
 // e o cabeçalho Authorization: Bearer <token da sessão do Supabase>.
 import Anthropic from "@anthropic-ai/sdk";
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./_supabase.js";
@@ -9,6 +10,7 @@ const client = new Anthropic(); // usa ANTHROPIC_API_KEY das variáveis de ambie
 const MODEL = "claude-opus-5-5";
 const TIPOS_IMAGEM = ["image/jpeg", "image/png", "image/webp"];
 const MAX_IMAGEM_B64 = 5_500_000; // ~4 MB de imagem; o app já reduz as fotos para 2000 px
+const MAX_FOTOS = 5;
 
 const PROMPT_CUPOM = `Leia a foto deste cupom fiscal brasileiro (supermercado, NFC-e ou similar) e extraia os itens comprados.
 Responda somente com JSON neste formato:
@@ -56,17 +58,22 @@ export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "metodo" });
   if (!process.env.ANTHROPIC_API_KEY) return res.status(503).json({ error: "sem_chave" });
 
-  const { trip, kind, image, text } = req.body || {};
+  const { trip, kind, image, images, text } = req.body || {};
   if (kind !== "cupom" && kind !== "reserva") return res.status(400).json({ error: "tipo" });
-  if (kind === "cupom" && !image) return res.status(400).json({ error: "imagem" });
-  if (image && (!TIPOS_IMAGEM.includes(image.media_type) || typeof image.data !== "string" || image.data.length > MAX_IMAGEM_B64)) {
+  const imagens = Array.isArray(images) ? images : image ? [image] : [];
+  if (kind === "cupom" && !imagens.length) return res.status(400).json({ error: "imagem" });
+  if (imagens.length > MAX_FOTOS || (kind === "reserva" && imagens.length > 1)) return res.status(400).json({ error: "imagem" });
+  if (imagens.some((im) => !im || !TIPOS_IMAGEM.includes(im.media_type) || typeof im.data !== "string" || im.data.length > MAX_IMAGEM_B64)) {
     return res.status(400).json({ error: "imagem" });
   }
   if (!(await membroDaViagem(trip, req.headers.authorization))) return res.status(403).json({ error: "viagem" });
 
   const content = [];
-  if (image) content.push({ type: "image", source: { type: "base64", media_type: image.media_type, data: image.data } });
+  for (const im of imagens) content.push({ type: "image", source: { type: "base64", media_type: im.media_type, data: im.data } });
   let pedido = kind === "cupom" ? PROMPT_CUPOM : promptReserva();
+  if (kind === "cupom" && imagens.length > 1) {
+    pedido += `\n\nAs ${imagens.length} fotos são partes do MESMO cupom, em ordem, de cima para baixo. Fotos vizinhas costumam repetir algumas linhas na emenda: junte tudo numa lista só e conte cada linha do cupom uma vez só (o número do item no cupom ajuda a reconhecer a repetição). Se o cupom tiver de verdade duas linhas iguais, mantenha as duas. "total" é o valor final, que costuma estar na última foto.`;
+  }
   if (kind === "reserva") {
     pedido += typeof text === "string" && text.trim()
       ? `\n\nTexto da reserva:\n${text.slice(0, 12000)}`

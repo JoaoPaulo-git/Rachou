@@ -209,6 +209,14 @@ label.f{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:70
   mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50% / 14px 100%}
 .receipt .rh{display:flex;gap:12px;align-items:center;padding-bottom:10px;border-bottom:1px dashed var(--line);margin-bottom:6px;flex-wrap:wrap}
 .receipt .rh img{width:64px;height:84px;object-fit:cover;border-radius:4px;border:1px solid var(--line)}
+.receipt .thumbs{display:flex;gap:6px;flex-wrap:wrap}
+.receipt .th{position:relative;display:block;width:64px;height:84px}
+.receipt .th img{display:block}
+.receipt .th .nb{position:absolute;left:3px;bottom:3px;background:rgba(0,0,0,.6);color:#fff;font-size:11px;font-weight:700;border-radius:4px;padding:0 5px}
+.receipt .th .rmx{position:absolute;top:-7px;right:-7px;width:22px;height:22px;border-radius:50%;background:var(--surface);border:1px solid var(--line);display:grid;place-items:center;padding:0;font-size:14px;line-height:1}
+.receipt .th.add{display:flex;flex-direction:column;align-items:center;justify-content:center;border:1.5px dashed var(--line);border-radius:4px;background:transparent;color:var(--accent);cursor:pointer;font:inherit}
+.receipt .th.add b{font-size:20px;line-height:1}
+.receipt .th.add small{font-size:11px;font-weight:700}
 .receipt .rh .t{flex:1 1 160px;min-width:0;font-family:var(--f-body);font-size:13.5px}
 .drop{display:flex;flex-direction:column;align-items:center;gap:6px;border:1.5px dashed var(--line);border-radius:12px;padding:18px;text-align:center;cursor:pointer;font-family:var(--f-body);background:transparent;width:100%}
 .drop:hover{border-color:var(--accent)}
