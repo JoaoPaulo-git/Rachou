@@ -668,7 +668,7 @@ function expSheet(){
     <div class="body">
       <div class="seg" role="group" aria-label="Tipo de despesa" style="align-self:flex-start">
         <button aria-pressed="${ED.mode === 'simples'}" data-a="ed-mode" data-v="simples">Valor único</button>
-        <button aria-pressed="${ED.mode === 'itens'}" data-a="ed-mode" data-v="itens">Itens do cupom</button>
+        <button aria-pressed="${ED.mode === 'itens'}" data-a="ed-mode" data-v="itens">Itens / cupom</button>
       </div>
       <label class="f">Descrição<input class="in" id="ed-title" data-autofocus value="${esc(ED.title)}" placeholder="${ED.mode === 'itens' ? 'Ex.: Mercado dia 1' : 'Ex.: Sorvete, gasolina, jantar'}"></label>
       <div class="row">
@@ -704,20 +704,21 @@ function receiptBlock(inExp){
   const fotos = [...ED.receiptPaths.map((p, i) => ({url:photoUrl(p), k:'p' + i})), ...ED.files.map((f, i) => ({url:f.url, k:'f' + i}))].filter(x => x.url);
   const n = fotos.length;
   const head = n ? `<div class="rh">
-      <div class="thumbs">${fotos.map((f, i) => `<span class="th"><img src="${esc(f.url)}" alt="Foto ${i + 1} do cupom fiscal">${n > 1 ? `<span class="nb">${i + 1}</span>` : ''}
+      <div class="thumbs">${fotos.map((f, i) => `<span class="th"><img src="${esc(f.url)}" alt="Foto ${i + 1} da compra">${n > 1 ? `<span class="nb">${i + 1}</span>` : ''}
           ${ED.reading ? '' : `<button class="rmx" data-a="ed-photo-rm" data-k="${f.k}" aria-label="Tirar a foto ${i + 1}">×</button>`}</span>`).join('')}
         ${n < MAX_FOTOS_CUPOM && !ED.reading ? `<button class="th add" data-a="ed-pick" aria-label="Adicionar outra foto do mesmo cupom"><b>+</b><small>Foto</small></button>` : ''}</div>
-      <div class="t">${ED.reading ? `<div class="reading"><span class="dots"><i></i><i></i><i></i></span>Claude está lendo ${nf > 1 ? `as ${nf} fotos do cupom` : 'o cupom'}…</div>`
-        : `<div><b>${esc(ED.store || 'Cupom anexado')}</b></div><div class="note">${ED.items.length} itens${n > 1 ? ` · ${n} fotos` : ''}</div>`}
+      <div class="t">${ED.reading ? `<div class="reading"><span class="dots"><i></i><i></i><i></i></span>Claude está lendo ${nf > 1 ? `as ${nf} fotos` : 'a foto'}…</div>`
+        : `<div><b>${esc(ED.store || (ED.produtos ? 'Fotos dos produtos' : 'Cupom anexado'))}</b></div><div class="note">${ED.items.length} itens${n > 1 ? ` · ${n} fotos` : ''}</div>
+          ${ED.produtos && ED.items.some(it => !(it.price > 0)) ? `<div class="note">Claude reconheceu os produtos. Preencha o valor de cada um.</div>` : ''}`}
         ${ED.readErr ? `<div class="err">${esc(ED.readErr)}</div>` : ''}
         <div class="row" style="margin-top:6px;gap:6px">
           ${nf && canRead && !ED.reading ? `<button class="btn sm fit" data-a="ed-read">${ED.items.length ? 'Ler de novo' : 'Ler itens'}${nf > 1 ? ` (${nf} fotos)` : ''}</button>` : ''}
           ${ED.reading ? `<button class="btn sm fit" data-a="ed-stop">Parar</button>` : ''}
         </div></div>
-      ${n === 1 && !ED.reading ? `<p class="note" style="margin:0;flex-basis:100%">Cupom comprido? Tire uma foto de cada parte, de cima para baixo, deixando um pedacinho repetido entre elas, e toque em <b>+ Foto</b>. ${canRead ? 'Depois, <b>Ler de novo</b> lê todas juntas.' : ''}</p>` : ''}
+      ${n === 1 && !ED.reading && !ED.produtos ? `<p class="note" style="margin:0;flex-basis:100%">Cupom comprido? Tire uma foto de cada parte, de cima para baixo, deixando um pedacinho repetido entre elas, e toque em <b>+ Foto</b>. ${canRead ? 'Depois, <b>Ler de novo</b> lê todas juntas.' : ''}</p>` : ''}
     </div>`
-    : `<button class="drop" data-a="ed-pick"><strong>Anexar foto do cupom fiscal</strong>
-        <span class="note">${canRead ? 'Claude lê os itens e valores pra você. Depois é só marcar quem consumiu o quê.' : 'A leitura automática não está disponível aqui; a foto fica anexada e você lança os itens abaixo.'}</span></button>`;
+    : `<button class="drop" data-a="ed-pick"><strong>Anexar foto do cupom ou dos produtos</strong>
+        <span class="note">${canRead ? 'Claude lê os itens e valores do cupom pra você. Sem cupom? Fotografe os produtos: ele lista o que foi comprado e você só põe os valores.' : 'A leitura automática não está disponível aqui; a foto fica anexada e você lança os itens abaixo.'}</span></button>`;
   return `<div class="fl">
     <span class="eyebrow">Cupom e itens</span>
     <input type="file" id="ed-file" accept="${IMG_TYPES}" multiple hidden>
@@ -947,27 +948,52 @@ async function readReceipt(){
     // o Claude reduz as imagens para cerca de 1600 px de qualquer jeito: mandar nesse tamanho deixa várias fotos caberem numa leitura
     const images = await Promise.all(ed.files.map(f => shrink(f.file, 1600)));
     const r = await lerIA('cupom', {images, signal:ed.ctl.signal});
+    if (r?.tipo === 'outro') throw {code:'nao_cupom'};
+    // foto dos produtos (sem cupom): o Claude dá os nomes; o valor fica em branco para a pessoa digitar,
+    // a não ser que uma etiqueta de preço apareça na foto
+    const produtos = r?.tipo === 'produtos';
     const items = (Array.isArray(r?.itens) ? r.itens : []).map(x => {
       const price = Math.max(0, reais(x?.valor)), q = Math.floor(Number(x?.qtd));
       const it = {id:uid(), name:String(x?.nome || 'Item').slice(0, 80), price, people:ed.people.filter(person)};
       if (q > 1 && q < 1000){ it.qty = q; it.unit = Math.round(price / q); }
+      if (!price) it.priceTxt = '';
       return it;
-    }).filter(it => it.price > 0);
-    if (!items.length) throw {code:'no_items'};
+    }).filter(it => produtos ? it.name.trim() : it.price > 0);
+    if (!items.length) throw {code:produtos ? 'nao_cupom' : 'no_items'};
     ed.items = items;
-    if (reais(r.total) > 0){ ed.total = reais(r.total); ed.totalTxt = moneyIn(ed.total); }
-    if (r.loja) ed.store = String(r.loja).slice(0, 60);
-    if (!ed.title) ed.title = r.loja ? 'Mercado · ' + String(r.loja).slice(0, 50) : 'Mercado';
-    if (typeof r.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.data)) ed.date = r.data;
+    ed.store = produtos ? '' : r.loja ? String(r.loja).slice(0, 60) : '';
+    ed.produtos = produtos;
+    if (!produtos && reais(r.total) > 0){ ed.total = reais(r.total); ed.totalTxt = moneyIn(ed.total); }
+    if (!ed.title) ed.title = produtos ? 'Compras' : r.loja ? 'Mercado · ' + String(r.loja).slice(0, 50) : 'Mercado';
+    if (!produtos && typeof r.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.data)) ed.date = r.data;
   } catch (e){
     const c = e?.code || e?.name;
     ed.readErr = c === 'cancelled' || c === 'AbortError' ? null
+      : c === 'nao_cupom' ? 'Essa foto não parece um cupom nem os produtos comprados. Tente outra foto ou lance os itens à mão.'
       : c === 'no_items' || c === 'invalid_json' ? 'Não consegui ler os itens. Tente uma foto mais nítida e reta, ou lance à mão.'
       : iaErr(c) || 'A leitura falhou. Tente de novo.';
-  } finally { ed.reading = false; ed.ctl = null; if (ED === ed) renderSheet(); }
+  } finally {
+    ed.reading = false; ed.ctl = null;
+    if (ED === ed){
+      renderSheet();
+      // produtos sem preço: já deixa o cursor no primeiro valor a preencher
+      const i = ed.produtos ? ed.items.findIndex(it => !(it.price > 0)) : -1;
+      if (i >= 0) document.getElementById('it-p-' + i)?.focus();
+    }
+  }
 }
 async function saveExpenseSheet(){
-  const e = ED, total = edTotal(), ps = e.people.filter(person);
+  const e = ED;
+  if (e.mode === 'itens'){
+    // linha totalmente vazia (sem nome e sem valor) sai; item com nome e sem valor precisa do valor
+    e.items = e.items.filter(it => (it.name || '').trim() || it.price > 0);
+    const i = e.items.findIndex(it => !(it.price > 0));
+    if (i >= 0){
+      e.saveErr = `Preencha o valor de "${(e.items[i].name || 'Item').trim()}" ou remova o item.`;
+      renderSheet(); document.getElementById('it-p-' + i)?.focus(); return;
+    }
+  }
+  const total = edTotal(), ps = e.people.filter(person);
   if (!(total > 0)){ e.saveErr = 'Informe o valor.'; return renderSheet(); }
   if (!ps.length){ e.saveErr = 'Escolha quem participa.'; return renderSheet(); }
   e.saving = true; e.saveErr = null; renderSheet();

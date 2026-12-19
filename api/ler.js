@@ -1,4 +1,4 @@
-// Lê a foto de um cupom fiscal ou os dados de uma reserva com o Claude e devolve JSON.
+// Lê a foto de um cupom fiscal (ou dos produtos comprados, sem cupom) ou os dados de uma reserva com o Claude e devolve JSON.
 // Chamado pelo app em POST /api/ler com {trip, kind: "cupom" | "reserva", image?: {media_type, data}, images?: [{media_type, data}], text?}
 // (images: várias fotos do mesmo cupom comprido, de cima para baixo)
 // e o cabeçalho Authorization: Bearer <token da sessão do Supabase>.
@@ -17,16 +17,20 @@ const MAX_FOTOS = 5;
 // Uma leitura costuma levar de 10 a 40 segundos; sem isso, contas antigas do Vercel cortam a função em 10 s.
 export const config = { maxDuration: 60 };
 
-const PROMPT_CUPOM = `Leia a foto deste cupom fiscal brasileiro (supermercado, NFC-e ou similar) e extraia os itens comprados.
-Responda somente com JSON neste formato:
-{"loja": "Nome curto da loja ou null", "data": "AAAA-MM-DD ou null", "total": 123.45, "itens": [{"nome": "Cerveja lata 350ml", "qtd": 6, "valor": 29.94}]}
-Regras:
+const PROMPT_CUPOM = `Esta foto deveria ser de um cupom fiscal brasileiro (supermercado, NFC-e, nota ou conta de restaurante) ou dos próprios produtos que alguém comprou (ex.: itens de um bazar ou de uma feira, sem cupom).
+Primeiro diga o que a foto mostra, depois extraia os itens. Responda somente com JSON neste formato:
+{"tipo": "cupom", "loja": "Nome curto da loja ou null", "data": "AAAA-MM-DD ou null", "total": 123.45, "itens": [{"nome": "Cerveja lata 350ml", "qtd": 6, "valor": 29.94}]}
+"tipo" é um destes:
+- "cupom": cupom fiscal, nota, conta ou comprovante de uma compra que lista os itens com valores.
+- "produtos": a foto mostra os produtos em si, não um papel com a compra. Liste cada produto que dá para reconhecer com um nome curto (ex.: "Boné", "Chaveiro", "Protetor solar"), e "qtd" com quantas unidades iguais aparecem. "valor" é null, a não ser que uma etiqueta de preço daquele produto esteja legível na foto: aí é o preço da etiqueta × qtd. "loja", "data" e "total" são null.
+- "outro": qualquer outra coisa, inclusive cardápio, folheto ou anúncio de promoção, etiqueta de gôndola, tela de aplicativo, comprovante só com o valor pago (maquininha ou Pix), pessoas ou paisagem. Aí "itens" é [] e o resto é null. Cardápio e folheto mostram preços do que se pode comprar, não do que foi comprado: nunca liste esses preços como itens.
+Regras para "cupom":
 - "valor" é o valor total da linha em reais (quantidade × preço unitário), já com o desconto do item se o cupom mostrar o desconto logo abaixo.
 - "qtd" é a quantidade de unidades da linha (número inteiro, 1 se for uma só). Para produto vendido por peso (kg), use 1 e ponha o peso no nome (ex.: "Picanha 1,2kg").
 - "total" é o valor final pago (VALOR A PAGAR / TOTAL R$).
 - "loja" é o nome fantasia da loja (ex.: "Supermercado Angeloni"), não o tipo de documento nem o CNPJ.
-- Nomes legíveis, sem códigos de produto, com capitalização normal em português.
-- Se não conseguir ler o valor de uma linha, deixe a linha de fora.`;
+- Se não conseguir ler o valor de uma linha, deixe a linha de fora.
+Em todos os tipos: nomes legíveis, sem códigos de produto, com capitalização normal em português.`;
 
 function promptReserva() {
   const ano = new Date().getFullYear();
@@ -77,7 +81,7 @@ export default async function handler(req, res) {
   for (const im of imagens) content.push({ type: "image", source: { type: "base64", media_type: im.media_type, data: im.data } });
   let pedido = kind === "cupom" ? PROMPT_CUPOM : promptReserva();
   if (kind === "cupom" && imagens.length > 1) {
-    pedido += `\n\nAs ${imagens.length} fotos são partes do MESMO cupom, em ordem, de cima para baixo. Fotos vizinhas costumam repetir algumas linhas na emenda: junte tudo numa lista só e conte cada linha do cupom uma vez só (o número do item no cupom ajuda a reconhecer a repetição). Se o cupom tiver de verdade duas linhas iguais, mantenha as duas. "total" é o valor final, que costuma estar na última foto.`;
+    pedido += `\n\nSe forem fotos de cupom: as ${imagens.length} fotos são partes do MESMO cupom, em ordem, de cima para baixo. Fotos vizinhas costumam repetir algumas linhas na emenda: junte tudo numa lista só e conte cada linha do cupom uma vez só (o número do item no cupom ajuda a reconhecer a repetição). Se o cupom tiver de verdade duas linhas iguais, mantenha as duas. "total" é o valor final, que costuma estar na última foto. Se forem fotos dos produtos, liste os produtos de todas as fotos numa lista só, sem contar duas vezes o mesmo produto que aparece em mais de uma foto.`;
   }
   if (kind === "reserva") {
     pedido += typeof text === "string" && text.trim()
@@ -103,7 +107,7 @@ export default async function handler(req, res) {
       console.error(`Resposta sem JSON (stop_reason ${msg.stop_reason}):`, texto.slice(0, 500));
       return res.status(422).json({ error: "invalid_json" });
     }
-    if (kind === "cupom" && !(Array.isArray(dados.itens) && dados.itens.length)) {
+    if (kind === "cupom" && dados.tipo !== "outro" && !(Array.isArray(dados.itens) && dados.itens.length)) {
       console.error("Cupom lido sem itens:", JSON.stringify(dados).slice(0, 500));
     }
     return res.status(200).json(dados);

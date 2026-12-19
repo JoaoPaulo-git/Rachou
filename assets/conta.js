@@ -236,7 +236,7 @@ function openSheet(kind, st){ closeSheet(); ED = {kind, ...st}; renderSheet(true
 
 /* ---------- ações de conta ---------- */
 function authErr(e){
-  const m = String(e?.message || e || ''), s = e?.status;
+  const m = String(e?.message || e || ''), s = e?.status, c = String(e?.code || '');
   if (/invalid login credentials/i.test(m)) return 'E-mail ou senha incorretos.';
   if (/email not confirmed/i.test(m)) return 'Confirme seu e-mail antes de entrar: procure a mensagem de confirmação na sua caixa de entrada.';
   if (/already registered|already exists/i.test(m)) return 'Já existe uma conta com esse e-mail. Entre ou recupere a senha.';
@@ -244,8 +244,13 @@ function authErr(e){
   if (/valid email|invalid.*email|unable to validate email/i.test(m)) return 'Esse e-mail não parece válido.';
   if (/same.*password|different from the old/i.test(m)) return 'A senha nova precisa ser diferente da atual.';
   if (/provider is not enabled/i.test(m)) return 'O login com Google ainda não foi ativado no servidor.';
+  // limite de e-mails do projeto (confirmação de cadastro, "esqueci minha senha"): só zera depois de até uma hora
+  if (c === 'over_email_send_rate_limit' || /email rate limit/i.test(m)) return 'Muitos e-mails enviados na última hora. Tente de novo mais tarde.';
   if (s === 429 || /rate limit|too many/i.test(m)) return 'Muitas tentativas seguidas. Espere alguns minutos e tente de novo.';
+  if (c === 'email_address_not_authorized' || /not authorized/i.test(m)) return 'Não conseguimos enviar e-mail para esse endereço. Confira se está certo ou use outro.';
+  if (c === 'signup_disabled' || /signups? not allowed/i.test(m)) return 'Os cadastros estão fechados no momento.';
   if (/fetch|network/i.test(m)) return 'Sem conexão com o servidor. Confira sua internet.';
+  if (s >= 500) return 'O servidor está com problema agora. Tente de novo em alguns minutos.';
   return 'Não deu certo agora. Tente de novo em instantes.';
 }
 async function submitAuth(){
