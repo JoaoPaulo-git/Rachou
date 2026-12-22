@@ -75,7 +75,12 @@ export default async function handler(req, res) {
   if (imagens.some((im) => !im || !TIPOS_IMAGEM.includes(im.media_type) || typeof im.data !== "string" || im.data.length > MAX_IMAGEM_B64)) {
     return res.status(400).json({ error: "imagem" });
   }
-  if (!(await membroDaViagem(trip, req.headers.authorization))) return res.status(403).json({ error: "viagem" });
+  let membro;
+  try { membro = await membroDaViagem(trip, req.headers.authorization); } catch (err) {
+    console.error("Não consegui conferir a viagem no Supabase:", err);
+    return res.status(502).json({ error: "falhou" });
+  }
+  if (!membro) return res.status(403).json({ error: "viagem" });
 
   const content = [];
   for (const im of imagens) content.push({ type: "image", source: { type: "base64", media_type: im.media_type, data: im.data } });

@@ -46,7 +46,7 @@ test("traduz os erros do Claude", async () => {
     resposta = r; const x = await chamar(); assert.deepEqual([x.s, x.j.error], [s, e]);
   }
 });
-test("Supabase fora do ar vira erro tratado", { todo: "FALHA: a função quebra sem resposta" }, async () => {
+test("Supabase fora do ar vira erro tratado", async () => {
   membro = "fora do ar"; assert.ok((await chamar()).s >= 500);
 });
 test("config não expõe a chave da Anthropic", () => {

@@ -16,6 +16,7 @@ function parseMoney(s){
   s = String(s || '').replace(/[R$\s]/g, '');
   if (!s) return 0;
   if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');   // 2.400 = dois mil e quatrocentos
   const n = parseFloat(s);
   return isFinite(n) ? Math.round(n * 100) : 0;
 }
@@ -54,7 +55,7 @@ const circles = () => data().trip?.circles || [];     // grupos de amigos (atalh
 const person = id => people().find(p => p.id === id);
 const prof = id => data().perfis?.[id] || {};                  // perfil que a própria pessoa personaliza
 const pname = id => nice(prof(id).apelido || person(id)?.name) || 'Alguém';
-const pixOf = id => prof(id).pix || person(id)?.pix || '';
+const pixOf = id => prof(id).pix || '';           // só do perfil: é o único lugar que só a própria pessoa grava
 const groupOf = pid => couples().find(g => g.members.includes(pid));
 const groupName = g => g.name && !/^casal( \d+)?$/i.test(g.name) ? nice(g.name) : g.members.map(pname).join(' & ');
 const me = () => person(S.me) ? S.me : null;
@@ -316,15 +317,20 @@ const I = {
 };
 
 /* ---------- render ---------- */
+// Campos em que a pessoa digita antes de tocar em Adicionar/Criar: o texto não pode sumir se a tela for redesenhada.
+const RASCUNHOS = ['m-text', 'm-qty', 'm-by', 't-newp', 't-cname'];
+const valorInicial = el => el.options ? ([...el.options].find(o => o.defaultSelected) || el.options[0])?.value ?? '' : el.defaultValue;
 function render(){
   sharesCache.clear();
   const app = document.getElementById('app');
   const ae = document.activeElement, keep = ae && app.contains(ae) && ae.id ? {id:ae.id, v:ae.value, s:ae.selectionStart, e:ae.selectionEnd} : null;
+  const drafts = RASCUNHOS.map(id => document.getElementById(id)).filter(el => el && el.value !== valorInicial(el)).map(el => [el.id, el.value]);
   const screen = screenName();
   document.body.dataset.screen = screen;
   app.className = screen === 'trip' ? 'wrap' : '';
   app.innerHTML = view();
   renderNav();
+  for (const [id, v] of drafts){ const el = document.getElementById(id); if (el && (!el.options || [...el.options].some(o => o.value === v))) el.value = v; }
   if (keep){ const el = document.getElementById(keep.id); if (el){ el.value = keep.v; el.focus(); try { el.setSelectionRange(keep.s, keep.e); } catch {} } }
   hideTip();
 }
@@ -528,7 +534,7 @@ function pairCard(p, i, detail, label, avk){
 /* ----- Mercado ----- */
 function mercado(){
   const L = data().list.slice().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-  const pend = L.filter(x => !x.done), done = L.filter(x => x.done && !x.expenseId), launched = L.filter(x => x.expenseId);
+  const pend = L.filter(x => !x.done), done = L.filter(x => x.done && !x.expenseId), launched = L.filter(x => x.done && x.expenseId);
   const row = x => `<div class="li ${x.done ? 'done' : ''}">
     <button class="check" aria-pressed="${!!x.done}" aria-label="${x.done ? 'Desmarcar' : 'Marcar como comprado'}" data-a="li-toggle" data-id="${esc(x.id)}">${x.done ? I.ok : ''}</button>
     <span class="tx">${esc(x.text)}${x.qty ? ` <small>· ${esc(x.qty)}</small>` : ''}</span>
@@ -658,8 +664,11 @@ function openExpense(id, preset){
   ED.receiptPaths = ED.receiptPaths || (ED.receiptPath ? [ED.receiptPath] : []);
   ED.files = [];
   ED.totalTxt = moneyIn(ED.total);
+  if (ED.mode === 'itens') totalAuto();
   renderSheet(true);
 }
+// Total igual à soma dos itens não foi ajustado à mão: fica em branco e acompanha a soma quando os itens mudam.
+function totalAuto(){ if (ED.items.length && ED.total === itemsSum(ED)){ ED.total = 0; ED.totalTxt = ''; } }
 const edTotal = () => ED.mode === 'itens' && !ED.total ? itemsSum(ED) : ED.total;
 function expSheet(){
   const ps = people(), inExp = ED.people.filter(person);
@@ -771,6 +780,7 @@ const refreshItem = i => { const el = document.getElementById('it-t-' + i); if (
 const refreshPreview = () => {
   const el = document.getElementById('ed-preview'); if (el) el.innerHTML = previewHtml();
   const s = document.getElementById('ed-sum'); if (s) s.innerHTML = sumHtml();
+  const t = document.getElementById('ed-total'); if (t && ED.mode === 'itens') t.placeholder = moneyIn(itemsSum(ED)) || '0,00';
 };
 
 /* ----- pagamento ----- */
@@ -783,7 +793,7 @@ const OBS_SUGEST = ['Vegetariano(a)', 'Vegano(a)', 'Não bebe álcool', 'Sem lac
 function openProfile(id){
   if (!person(id)) return;
   const p = prof(id);
-  ED = {kind:'perfil', id, apelido:p.apelido || '', cor:p.cor ?? person(id).c ?? 0, foto:p.foto || null, pix:p.pix || person(id).pix || '', obs:p.obs || ''};
+  ED = {kind:'perfil', id, apelido:p.apelido || '', cor:p.cor ?? person(id).c ?? 0, foto:p.foto || null, pix:p.pix || '', obs:p.obs || ''};
   renderSheet(true);
 }
 function profileSheet(){
@@ -842,7 +852,7 @@ function paySheet(){
         : `<p class="note" style="margin:0">${esc(pname(ED.to))} ainda não cadastrou chave Pix. Dá para adicionar na aba Turma.</p>`}
       ${ED.err ? `<span class="err">${esc(ED.err)}</span>` : ''}
     </div>
-    <footer><span class="sp"></span><button class="btn" data-a="close">Cancelar</button><button class="btn primary" data-a="pay-save">Registrar</button></footer>`;
+    <footer><span class="sp"></span><button class="btn" data-a="close">Cancelar</button><button class="btn primary" data-a="pay-save" ${ED.saving ? 'disabled' : ''}>${ED.saving ? 'Registrando…' : 'Registrar'}</button></footer>`;
 }
 
 /* ----- hospedagem ----- */
@@ -1071,11 +1081,16 @@ document.addEventListener('click', async ev => {
       openPay(unitRep(t.debtor), unitPix(t.creditor)?.id || unitRep(t.creditor), t.amount); break;
     }
     case 'pay-save': {
+      const e = ED; if (e.saving) return;
       const amt = parseMoney(ED.amountTxt);
       if (!(amt > 0)){ ED.err = 'Informe o valor.'; return renderSheet(); }
       if (ED.from === ED.to){ ED.err = 'Escolha duas pessoas diferentes.'; return renderSheet(); }
       const p = {from:ED.from, to:ED.to, amount:amt, date:ED.date || today()};
-      if (await put('pagamentos', uid(), p)){ closeSheet(); toast(`Pagamento de ${fmt(amt)} registrado`); }
+      e.saving = true; e.err = null; renderSheet();
+      const ok = await put('pagamentos', uid(), p);
+      if (ok) toast(`Pagamento de ${fmt(amt)} registrado`);
+      if (ED !== e) return;
+      if (ok) closeSheet(); else { e.saving = false; renderSheet(); }
       break;
     }
     case 'unpay': await del('pagamentos', el.dataset.id); break;
@@ -1084,13 +1099,18 @@ document.addEventListener('click', async ev => {
     case 'li-add': {
       const tx = document.getElementById('m-text'), q = document.getElementById('m-qty'), by = document.getElementById('m-by');
       const text = tx.value.trim(), qty = q.value.trim(); if (!text) { tx.focus(); return; }
-      tx.value = ''; q.value = '';
-      await put('mercado', uid(), {text:text.slice(0, 80), qty:qty.slice(0, 30), by:by.value, done:false, createdAt:Date.now()});
+      const quem = by.value;
+      tx.value = ''; q.value = ''; by.value = valorInicial(by);
+      await put('mercado', uid(), {text:text.slice(0, 80), qty:qty.slice(0, 30), by:quem, done:false, createdAt:Date.now()});
       document.getElementById('m-text')?.focus(); break;
     }
-    case 'li-toggle': { const li = d.list.find(x => x.id === el.dataset.id); if (li) await put('mercado', li.id, {...strip(li), done:!li.done}); break; }
+    case 'li-toggle': {   // desmarcar um item já lançado devolve ele para a lista, sem ligação com a despesa antiga
+      const li = d.list.find(x => x.id === el.dataset.id); if (!li) break;
+      const {expenseId, ...o} = strip(li);
+      await put('mercado', li.id, {...o, done:!li.done}); break;
+    }
     case 'li-rm': await del('mercado', el.dataset.id); break;
-    case 'li-clear': for (const li of d.list.filter(x => x.expenseId)) await del('mercado', li.id); break;
+    case 'li-clear': for (const li of d.list.filter(x => x.done && x.expenseId)) await del('mercado', li.id); break;
     case 'li-launch': {
       const done = d.list.filter(x => x.done && !x.expenseId);
       openExpense(null, {mode:'itens', title:'Mercado', fromList:done.map(x => x.id),
@@ -1123,11 +1143,11 @@ document.addEventListener('click', async ev => {
     case 'rm-couple': { const t = clone(d.trip); t.groups = (t.groups || []).filter(g => g.id !== el.dataset.id); await saveTrip(t); break; }
     case 'ncr-toggle': { const id = el.dataset.id, s = S.newCircle || []; S.newCircle = s.includes(id) ? s.filter(x => x !== id) : [...s, id]; render(); break; }
     case 'add-circle': {
-      const m = (S.newCircle || []).filter(person), name = document.getElementById('t-cname').value.trim();
+      const inp = document.getElementById('t-cname'), m = (S.newCircle || []).filter(person), name = inp.value.trim();
       if (m.length < 2){ toast('Escolha pelo menos duas pessoas.'); return; }
-      if (!name){ toast('Dê um nome ao grupo.'); document.getElementById('t-cname').focus(); return; }
+      if (!name){ toast('Dê um nome ao grupo.'); inp.focus(); return; }
       const t = clone(d.trip); t.circles = t.circles || []; t.circles.push({id:uid(), name:name.slice(0, 40), members:m});
-      S.newCircle = []; await saveTrip(t); break;
+      S.newCircle = []; inp.value = ''; await saveTrip(t); break;
     }
     case 'rm-circle': { const t = clone(d.trip); t.circles = (t.circles || []).filter(g => g.id !== el.dataset.id); await saveTrip(t); break; }
 
@@ -1148,7 +1168,11 @@ document.addEventListener('click', async ev => {
 
     /* despesa */
     case 'close': closeSheet(); break;
-    case 'ed-mode': ED.mode = el.dataset.v; renderSheet(); break;
+    case 'ed-mode': {
+      const t = edTotal(); ED.mode = el.dataset.v;
+      if (ED.mode === 'itens') totalAuto(); else if (t !== ED.total){ ED.total = t; ED.totalTxt = moneyIn(t); }
+      renderSheet(); break;
+    }
     case 'ed-by': ED.by = el.dataset.v; renderSheet(); break;
     case 'ed-set': {
       const set = expSets()[+el.dataset.i] || [];

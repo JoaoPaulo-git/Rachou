@@ -77,10 +77,12 @@ test("fotos: só membros enviam, e só na pasta da viagem", async () => {
   await como(1, ins, [v.trip_id + "/x.jpg"]);
   await assert.rejects(como(2, ins, [v.trip_id + "/x.jpg"]), /row-level security/);
 });
-test("ninguém troca a chave Pix do perfil de outra pessoa", { todo: "FALHA: qualquer membro da viagem consegue" }, async () => {
+test("ninguém troca a chave Pix do perfil de outra pessoa", async () => {
   const v = await criar(1); await f(2, "rachou_entrar", v.codigo); await f(2, "rachou_sou", v.trip_id, "b");
   await f(1, "rachou_put", v.trip_id, "perfis", "a", { pix: "ana@pix" });
   await f(2, "rachou_put", v.trip_id, "perfis", "a", { pix: "golpe@pix" }).catch(() => {});
   const r = await como(1, "select data from rachou_list($1) where col = 'perfis'", [v.trip_id]);
   assert.equal(r[0].data.pix, "ana@pix");
+  await assert.rejects(f(2, "rachou_del", v.trip_id, "perfis", "a"), /perfil de outra pessoa/);
+  assert.equal(await f(2, "rachou_put", v.trip_id, "perfis", "b", { pix: "bia@pix" }), true, "o próprio perfil continua editável");
 });

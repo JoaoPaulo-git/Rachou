@@ -191,11 +191,20 @@ begin
   return query select d.col, d.id, d.data from rc_dados d where d.viagem_id = p_trip;
 end $$;
 
+-- A conta logada é esta pessoa da viagem? Só ela muda o próprio perfil (onde fica a chave Pix).
+create function public.rachou_sou_eu(p_trip text, p_pessoa text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from rc_membros m where m.viagem_id = p_trip and m.user_id = auth.uid() and m.pessoa_id = p_pessoa);
+$$;
+
 -- Grava um documento. Devolve false se a conta não é membro da viagem.
 create function public.rachou_put(p_trip text, p_col text, p_id text, p_data jsonb) returns boolean
 language plpgsql security definer set search_path = public as $$
 begin
   if not rachou_membro(p_trip) then return false; end if;
+  if p_col = 'perfis' and not rachou_sou_eu(p_trip, p_id) then
+    raise exception 'perfil de outra pessoa' using errcode = '42501';
+  end if;
   if jsonb_typeof(p_data) is distinct from 'object' or length(p_data::text) > 200000 then
     raise exception 'dados invalidos' using errcode = '22023';
   end if;
@@ -210,6 +219,9 @@ create function public.rachou_del(p_trip text, p_col text, p_id text) returns bo
 language plpgsql security definer set search_path = public as $$
 begin
   if not rachou_membro(p_trip) then return false; end if;
+  if p_col = 'perfis' and not rachou_sou_eu(p_trip, p_id) then
+    raise exception 'perfil de outra pessoa' using errcode = '42501';
+  end if;
   delete from rc_dados d where d.viagem_id = p_trip and d.col = p_col and d.id = p_id;
   update rc_viagens v set mudou_em = now() where v.id = p_trip;
   return true;

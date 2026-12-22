@@ -13,9 +13,10 @@ const fmtCode = c => c && c.length === 10 ? c.slice(0, 5) + '-' + c.slice(5) : (
 const cleanCode = raw => String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const LOGO = '<img src="/assets/icon.svg" alt="" width="40" height="40">';
 const CONVITE_KEY = 'rachou-convite';
+// Fica no localStorage porque o link de confirmação de e-mail abre em outra aba. Vale por 24 horas.
 const pendingInvite = {
-  get(){ try { return sessionStorage.getItem(CONVITE_KEY); } catch { return null; } },
-  set(v){ try { v ? sessionStorage.setItem(CONVITE_KEY, v) : sessionStorage.removeItem(CONVITE_KEY); } catch {} },
+  get(){ const [c, t] = (LS.get(CONVITE_KEY) || '').split('|'); return c && Date.now() - t < 86400000 ? c : null; },
+  set(v){ if (v) LS.set(CONVITE_KEY, v + '|' + Date.now()); else try { localStorage.removeItem(CONVITE_KEY); } catch {} },
 };
 
 const AI = {
@@ -349,6 +350,7 @@ function listen(){
 
 async function createTrip(){
   const e = ED, name = (e.name || '').trim();
+  if (e.saving) return;
   if (!name){ e.err = 'Dê um nome para a viagem.'; return renderSheet(); }
   const mine = userName(), seen = new Set([mine.toLowerCase()]);
   const others = (e.people || '').split(/[\n,;]+/).map(s => s.trim().slice(0, 40)).filter(n => n && !seen.has(n.toLowerCase()) && seen.add(n.toLowerCase()));
@@ -507,9 +509,10 @@ async function onAuth(event, session){
   S.user = session?.user || null;
   const key = S.user?.id || 'anon';
   if (key === S.authKey){ render(); return; }        // renovação de token, nome atualizado etc.
+  const saiu = S.authKey !== null;                   // na primeira vez, guarda a viagem do link (?v=...) para abrir depois do login
   S.authKey = key; S.booted = true;
   if (!S.user){
-    resetTrip(); S.trips = null; S.tripId = null; S.demo = null; closeSheet();
+    resetTrip(); S.trips = null; if (saiu) S.tripId = null; S.demo = null; closeSheet();
     render(); return;
   }
   // Sessão guardada no aparelho: confere no servidor se a conta ainda existe (pode ter sido apagada).
@@ -519,7 +522,7 @@ async function onAuth(event, session){
   }
   Object.assign(S.auth, {senha:'', err:null, msg:null, busy:false, mode:'entrar'});
   const convite = pendingInvite.get();
-  if (convite && !S.recovery){ pendingInvite.set(null); loadTrips(); render(); await joinWithCode(convite); return; }
+  if (convite && !S.recovery){ loadTrips(); render(); await joinWithCode(convite); pendingInvite.set(null); return; }
   if (S.tripId){ loadTrips(); openTrip(S.tripId, false); }
   else goHome(false);
 }

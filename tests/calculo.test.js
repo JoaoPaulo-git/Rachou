@@ -67,7 +67,7 @@ test("valores digitados em reais viram centavos", () => {
   for (const [t, c] of [["10", 1000], ["10,5", 1050], ["R$ 1.234,56", 123456], ["29.94", 2994], ["0,01", 1], ["", 0], ["abc", 0]]) assert.equal(dinheiro(t), c, t);
 });
 
-test("ponto de milhar sem vírgula: 2.400 é dois mil e quatrocentos", { todo: "FALHA: vira R$ 2,40" }, () => {
+test("ponto de milhar sem vírgula: 2.400 é dois mil e quatrocentos", () => {
   assert.equal(dinheiro("2.400"), 240000);
   assert.equal(dinheiro("1.234.567"), 123456700);
 });
