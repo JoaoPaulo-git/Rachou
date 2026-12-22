@@ -101,7 +101,7 @@ npm install
 npm test
 ```
 
-Não precisa de internet nem de chaves: o Supabase e o Claude são simulados, e nada toca no banco real. Ficam em `tests/`: `calculo` (divisão e acertos), `telas` (uso do app), `api` (funções do Vercel) e `banco` (`schema.sql` num Postgres em memória).
+Os testes pedem Node 22.22+ ou 24.15+. Depois do `npm install`, não precisam de internet nem de chaves: o Supabase e o Claude são simulados, e nada toca no banco real. Ficam em `tests/`: `calculo` (divisão e acertos), `telas` (uso do app), `api` (funções do Vercel) e `banco` (`schema.sql` num Postgres em memória).
 
 Testes marcados com `todo: "FALHA: ..."` descrevem falhas conhecidas ainda sem correção: aparecem no relatório, mas não reprovam. Ao corrigir uma, tire a marca `todo` do teste.
 
