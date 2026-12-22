@@ -94,6 +94,17 @@ vercel dev
 
 Crie um arquivo `.env` com as variáveis (veja `.env.example`). Ele já está no `.gitignore`.
 
+## Testes automatizados
+
+```bash
+npm install
+npm test
+```
+
+Não precisa de internet nem de chaves: o Supabase e o Claude são simulados, e nada toca no banco real. Ficam em `tests/`: `calculo` (divisão e acertos), `telas` (uso do app), `api` (funções do Vercel) e `banco` (`schema.sql` num Postgres em memória).
+
+Testes marcados com `todo: "FALHA: ..."` descrevem falhas conhecidas ainda sem correção: aparecem no relatório, mas não reprovam. Ao corrigir uma, tire a marca `todo` do teste.
+
 ## Quem pode usar
 
 - **Qualquer pessoa cria uma conta** e quantas viagens quiser (limite de 30 por dia, contra abuso). Quem cria a viagem entra nela com o próprio nome.

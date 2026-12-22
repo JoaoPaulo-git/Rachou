@@ -3,8 +3,17 @@
   "private": true,
   "type": "module",
   "description": "Racha as contas da viagem com a turma.",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.21.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "jsdom": "^31.3.0"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js"
   }
 }
