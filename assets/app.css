@@ -195,6 +195,9 @@ textarea.in#m-text{resize:none;font-size:16px;line-height:1.5}
 .lrow::-webkit-scrollbar{display:none}
 .lchip{display:inline-flex;flex:none;background:var(--surface);border:1px solid var(--line);border-radius:999px;overflow:hidden}
 .lchip button{background:none;border:0;cursor:pointer;font-weight:700;font-size:14px;padding:9px 4px 9px 13px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.lchip small{color:var(--muted);font-weight:600}
+.iasug{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+.lchip button:only-child{padding-right:13px}
 .lchip b{color:var(--accent);font-size:17px;line-height:1}
 .lchip .nao{color:var(--muted);padding:9px 12px 9px 8px;font-size:16px}
 .toast button{background:none;border:0;color:var(--sun);font-weight:800;cursor:pointer;padding:0 0 0 14px}

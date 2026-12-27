@@ -7,7 +7,7 @@ Racha as contas da viagem com a turma, sem fazer conta na fila do caixa.
 - **Quem deve a quem**, compra por compra, com as compensações entre duas pessoas; ou o modo "Menos Pix".
 - **Chave Pix** de cada um, pronta para copiar e colar no banco.
 - **Hospedagem** no início: check-in, endereço, código, Wi-Fi, valor por casal. O Claude preenche a partir do e-mail de confirmação ou de um print.
-- **Lista de mercado** compartilhada, que vira despesa com um toque: vários itens de uma vez (digitando ou por voz), listas prontas, lembretes do que costuma ser esquecido, "para quem é" cada item, e funciona sem internet.
+- **Lista de mercado** compartilhada, que vira despesa com um toque: vários itens de uma vez (digitando ou por voz), listas prontas, sugestões conforme o que já está na lista e, com o Claude, conforme a viagem, "para quem é" cada item, e funciona sem internet.
 - **Casais e grupos** (ex.: "Amigos") para marcar participantes rápido.
 
 - **Conta para cada pessoa:** login com e-mail e senha (ou Google). Cada um vê todas as suas viagens em **Minhas viagens**, cria quantas quiser e entra nas da turma com um código.
@@ -18,11 +18,12 @@ Racha as contas da viagem com a turma, sem fazer conta na fila do caixa.
 |---|---|
 | `index.html` | A página do app (sem build). |
 | `assets/app.js`, `assets/app.css` | Dentro da viagem: despesas, cupom, acertos, turma. |
-| `assets/mercado.js` | Lista de mercado: digitação e voz, listas prontas, lembretes e a fila que espera a internet voltar. |
+| `assets/mercado.js` | Lista de mercado: digitação e voz, listas prontas, sugestões e a fila que espera a internet voltar. |
+| `assets/base-mercado.js` | Produtos conhecidos e o que costuma ir junto em cada refeição ou ocasião. É aqui que se ajustam as sugestões. |
 | `assets/conta.js` | Login, "Minhas viagens", criar viagem, entrar com código, convidar e a inicialização. |
 | `assets/icon.svg` (+ PNGs) e `manifest.webmanifest` | Ícone do app e instalação na tela inicial do celular. |
 | `api/config.js` | Função do Vercel que entrega a URL e a chave pública do Supabase e diz se a leitura pelo Claude e o login com Google estão ligados. |
-| `api/ler.js` | Função do Vercel que manda a foto/texto para o Claude (`claude-haiku-5-5`, o modelo mais barato) e devolve JSON. Só atende quem está logado e participa da viagem. A chave da Anthropic fica só no servidor. |
+| `api/ler.js` | Função do Vercel que manda a foto, o texto ou o resumo da lista de mercado para o Claude (`claude-haiku-5-5`, o modelo mais barato) e devolve JSON. Só atende quem está logado e participa da viagem. A chave da Anthropic fica só no servidor. |
 | `supabase/schema.sql` | Tabelas, funções e bucket de fotos no Supabase. |
 | `supabase/emails/` | Modelos dos e-mails do Supabase em português. |
 | `termos.html`, `privacidade.html` | Termos de uso e política de privacidade. O e-mail de contato aparece nas duas páginas. |

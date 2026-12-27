@@ -1,8 +1,8 @@
 // Service worker do Rachou: deixa o app instalável e abre a "casca" do app mesmo sem internet.
 // Estratégia: rede primeiro (para sempre pegar a versão nova) e, sem rede, a cópia guardada.
 // Dados da viagem (Supabase) e /api nunca passam pelo cache.
-const CACHE = 'rachou-v3';
-const SHELL = ['/', '/index.html', '/assets/app.css', '/assets/app.js', '/assets/mercado.js', '/assets/conta.js', '/assets/icon.svg', '/manifest.webmanifest'];
+const CACHE = 'rachou-v4';
+const SHELL = ['/', '/index.html', '/assets/app.css', '/assets/app.js', '/assets/base-mercado.js', '/assets/mercado.js', '/assets/conta.js', '/assets/icon.svg', '/manifest.webmanifest'];
 
 // Biblioteca do Supabase (versão fixa, igual à do index.html): sem ela o app não abre fora do ar.
 const LIB = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.50.0/dist/umd/supabase.js';

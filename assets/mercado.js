@@ -12,20 +12,6 @@ const PRONTAS = [
   {id:'lanches', e:'🍿', nome:'Lanches e estrada', itens:['Água', 'Salgadinho', 'Biscoito', 'Chocolate', 'Amendoim', 'Pipoca', 'Barra de cereal', 'Frutas', 'Refrigerante', 'Lenço umedecido']},
   {id:'farmacia', e:'🩹', nome:'Farmacinha', itens:['Protetor solar', 'Repelente', 'Curativo', 'Remédio para dor', 'Antialérgico', 'Sal de fruta', 'Soro fisiológico', 'Álcool em gel']},
 ];
-// "Já que tem X na lista": se um item da lista começa com um destes, lembra do que costuma ir junto.
-const COMBINA = [
-  [['carvão', 'carne', 'picanha', 'linguiça', 'costela', 'churrasco', 'maminha', 'fraldinha', 'alcatra'], ['Carvão', 'Acendedor', 'Sal grosso', 'Gelo', 'Pão de alho', 'Farofa']],
-  [['cerveja', 'refrigerante', 'vodka', 'gin', 'whisky', 'cachaça', 'rum', 'coca', 'guaraná'], ['Gelo', 'Copos descartáveis', 'Limão', 'Água']],
-  [['macarrão', 'espaguete', 'penne', 'lasanha'], ['Molho de tomate', 'Queijo ralado', 'Alho']],
-  [['hambúrguer'], ['Pão de hambúrguer', 'Queijo', 'Ketchup', 'Maionese']],
-  [['café'], ['Filtro de café', 'Açúcar', 'Leite']],
-  [['pão'], ['Manteiga', 'Queijo', 'Presunto']],
-  [['arroz', 'feijão'], ['Arroz', 'Feijão', 'Óleo', 'Alho', 'Sal']],
-  [['alface', 'salada', 'rúcula'], ['Azeite', 'Tomate', 'Vinagre']],
-  [['vinho'], ['Saca-rolhas', 'Queijo']],
-  [['pipoca'], ['Óleo', 'Sal']],
-  [['fralda'], ['Lenço umedecido']],
-];
 const ESQUECIDOS = ['Papel higiênico', 'Saco de lixo', 'Detergente', 'Esponja', 'Sal', 'Óleo', 'Papel toalha', 'Fósforo', 'Água', 'Gelo', 'Filtro de café', 'Guardanapo', 'Repelente', 'Protetor solar', 'Sabonete', 'Papel alumínio'];
 // Outros nomes comuns: só servem para separar o que foi falado de uma vez, sem pausa.
 const OUTROS = ['Pão de queijo', 'Pão francês', 'Pão de forma', 'Pão integral', 'Leite condensado', 'Creme de leite', 'Leite de aveia', 'Leite de coco', 'Doce de leite', 'Leite em pó', 'Queijo minas', 'Queijo prato', 'Muçarela',
@@ -39,8 +25,19 @@ const OUTROS = ['Pão de queijo', 'Pão francês', 'Pão de forma', 'Pão integr
 const tokens = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9,.%]+/).filter(Boolean)
   .map(t => t.replace(/(oes|aes)$/, 'ao').replace(/([a-z]{2})s$/, '$1'));
 const chave = s => tokens(s).join(' ');
-const comeca = (item, sug) => (chave(item) + ' ').startsWith(chave(sug) + ' ');   // "Água mineral" já cobre "Água"
-const CATALOGO = new Set([...PRONTAS.flatMap(p => p.itens), ...COMBINA.flatMap(([a, b]) => [...a, ...b]), ...ESQUECIDOS, ...OUTROS].map(chave));
+const comeca = (item, sug) => (chave(item) + ' ').startsWith(chave(sug) + ' ') || (!!produto(sug) && produto(item) === produto(sug));   // "Água mineral" já cobre "Água"
+const NOMES = [], CANON = new Map();   // sinônimo (em tokens) → nome do produto
+for (const p of PRODUTOS){
+  const [nome, outros = ''] = p.split(' = '); NOMES.push(nome);
+  for (const a of [nome, ...outros.split(', ')]) if (a) CANON.set(chave(a), nome);
+}
+const CATALOGO = new Set([...CANON.keys(), ...[...PRONTAS.flatMap(p => p.itens), ...ESQUECIDOS, ...OUTROS].map(chave)]);
+// Produto de um item escrito ou lido do cupom: "Espaguete Barilla 500g" → "Macarrão"; null se não conhece.
+function produto(texto){
+  const t = tokens(texto);
+  for (let k = Math.min(5, t.length); k > 0; k--){ const n = CANON.get(t.slice(0, k).join(' ')); if (n) return n; }
+  return null;
+}
 
 const NUMEROS = {um:1, uma:1, dois:2, duas:2, 'três':3, tres:3, quatro:4, cinco:5, seis:6, sete:7, oito:8, nove:9, dez:10, doze:12, quinze:15, vinte:20, trinta:30};
 const UNID = 'kg|quilos?|litros?|sacos?|sacolas?|saquinhos?|pacotes?|pcts?|caixas?|cx|caixinhas?|latas?|latinhas?|garrafas?|fardos?|engradados?|d[uú]zias?|bandejas?|potes?|vidros?|rolos?|unidades?|und?|ma[cç]os?|cabe[cç]as?|barras?|gal[aã]o|gal[oõ]es|garraf[aã]o|garraf[oõ]es|pe[cç]as?|fatias?|cartelas?|packs?';
@@ -189,6 +186,7 @@ function mercado(){
     ${espera ? `<div class="banner" style="margin:0"><span>Sem conexão. ${espera === 1 ? '1 mudança está guardada' : espera + ' mudanças estão guardadas'} no aparelho e ${espera === 1 ? 'sobe' : 'sobem'} quando a internet voltar.</span></div>` : ''}
     <div class="card stack">
       <textarea class="in" id="m-text" rows="${linhasCampo()}" enterkeyhint="enter" autocapitalize="sentences" aria-label="Itens para adicionar, um por linha" placeholder="Um item por linha&#10;2 sacos de carvão&#10;Leite">${esc(mk.text)}</textarea>
+      <div class="lrow" id="m-comp" hidden></div>
       <div class="vozst" id="m-voz" role="status" ${voz ? '' : 'hidden'}>${vozTexto()}</div>
       <div class="row mkopts">
         <label class="f">Quem pediu<select class="in" id="m-by">${people().map(p => `<option value="${esc(p.id)}" ${p.id === mkBy() ? 'selected' : ''}>${esc(pname(p.id))}</option>`).join('')}</select></label>
@@ -213,25 +211,65 @@ function mercado(){
 const dispKey = () => `rachou-dispensa:${S.tripId}`;
 function dispensados(){ if (S.demo) return S.demo.disp || []; try { return JSON.parse(LS.get(dispKey())) || []; } catch { return []; } }
 function lembretes(){
-  const d = data(), fora = new Set(dispensados()), pend = d.list.filter(x => !x.done);
+  const d = data(), fora = new Set(dispensados()), pend = d.list.filter(x => !lancado(x));
   const tem = [...d.list.map(x => x.text), ...d.expenses.flatMap(e => (e.items || []).map(i => i.name))];   // inclui o que já veio nos cupons
-  const usados = new Set();
-  const livres = (arr, max) => arr.filter(s => !usados.has(s) && !fora.has(s) && !tem.some(t => comeca(t, s))).slice(0, max).map(s => (usados.add(s), s));
-  const out = [];
-  for (const [gat, sug] of COMBINA){
-    if (out.length === 2) break;
-    const por = pend.find(x => gat.some(g => comeca(x.text, g))); if (!por) continue;
-    const itens = livres(sug, 6);
-    if (itens.length) out.push({titulo:`Já que tem ${por.text.toLowerCase()} na lista`, itens});
-  }
-  const gerais = livres(ESQUECIDOS, 8);
+  const chaves = new Set(tem.map(chave)), prods = new Set(tem.map(produto)), usados = new Set();
+  const livre = s => !usados.has(chave(s)) && !fora.has(s) && !chaves.has(chave(s)) && !(produto(s) ? prods.has(produto(s)) : tem.some(t => comeca(t, s)));
+  const pega = (arr, max) => arr.filter(x => livre(x.text)).slice(0, max).map(x => (usados.add(chave(x.text)), x));
+  const out = [], sug = sugIA();
+  for (const g of sug?.grupos || []){ const itens = pega(g.itens, 8); if (itens.length) out.push({titulo:g.motivo, itens}); }
+  // Refeição ou ocasião que a lista toda indica, não um item só; a mais provável primeiro.
+  const na = new Set(pend.map(x => produto(x.text)).filter(Boolean));
+  const refs = REFEICOES.map(r => ({r, p:Object.entries(r.s).reduce((a, [n, v]) => a + (na.has(n) ? v : 0), 0), c:r.i.filter(n => na.has(n)).length}))
+    .filter(x => x.p >= 3).sort((a, b) => (b.p + b.c / 2) - (a.p + a.c / 2)).slice(0, sug ? 1 : 3);
+  for (const {r} of refs){ const itens = pega(r.i.map(text => ({text})), 6); if (itens.length) out.push({titulo:`Para ${r.t}`, itens}); }
+  const gerais = pega(ESQUECIDOS.map(text => ({text})), 8);
   if (gerais.length) out.push({titulo:'O que quase todo mundo esquece', itens:gerais});
   return out;
 }
 function lembretesView(){
-  const g = lembretes(); if (!g.length) return '';
-  return `<div class="section"><header><h2>O Rachou te lembra</h2></header><div class="stack">${g.map(x => `<div class="lemb"><span class="muted small">${esc(x.titulo)}</span>
-    <div class="lrow">${x.itens.map(s => `<span class="lchip"><button data-a="li-sug" data-v="${esc(s)}" aria-label="Adicionar ${esc(s)}"><b>+</b>${esc(s)}</button><button class="nao" data-a="li-sug-no" data-v="${esc(s)}" aria-label="Não precisa de ${esc(s)}">×</button></span>`).join('')}</div></div>`).join('')}</div></div>`;
+  const g = lembretes(), ia = S.ai && !S.demo; if (!g.length && !ia) return '';
+  return `<div class="section"><header><h2>O Rachou te lembra</h2></header><div class="stack">
+    ${ia ? `<div class="iasug"><button class="btn soft" data-a="li-ia" ${iaSug.lendo ? 'disabled' : ''}>${iaSug.lendo ? '<span class="spin dark"></span>Pensando na viagem…' : sugIA() ? 'Sugerir de novo' : 'Sugerir para a nossa viagem'}</button>
+      ${iaSug.erro ? `<span class="err">${esc(iaSug.erro)}</span>` : `<span class="note">O Claude olha a lista, os dias e quantas pessoas vão.</span>`}</div>` : ''}
+    ${g.map(x => `<div class="lemb"><span class="muted small">${esc(x.titulo)}</span>
+    <div class="lrow">${x.itens.map(s => `<span class="lchip"><button data-a="li-sug" data-v="${esc(s.text)}" data-q="${esc(s.qty || '')}" aria-label="Adicionar ${esc(s.text)}"><b>+</b>${esc(s.text)}${s.qty ? `<small>${esc(s.qty)}</small>` : ''}</button><button class="nao" data-a="li-sug-no" data-v="${esc(s.text)}" aria-label="Não precisa de ${esc(s.text)}">×</button></span>`).join('')}</div></div>`).join('')}</div></div>`;
+}
+
+/* ----- sugestões do Claude para esta viagem ----- */
+const iaSug = {lendo:false, erro:null, trip:null};
+const iaKey = () => `rachou-copia:${S.user?.id}:${S.tripId}:sug`;   // sai do aparelho junto com as cópias da conta
+function sugIA(){
+  if (iaSug.trip !== S.tripId) Object.assign(iaSug, {lendo:false, erro:null, trip:S.tripId});
+  if (S.demo) return null;
+  try { return JSON.parse(LS.get(iaKey())); } catch { return null; }
+}
+async function pedirSugestoes(){
+  if (iaSug.lendo) return;
+  const d = data(), trip = S.tripId, k = iaKey(), s = d.stay;
+  sugIA(); iaSug.lendo = true; iaSug.erro = null; render();
+  // Só o necessário para sugerir: sem nomes, perfis, endereço nem valores.
+  const contexto = {viagem:d.trip.name, pessoas:people().length, chegada:s?.checkin || null, saida:s?.checkout || null, hoje:today(),
+    lista:d.list.filter(x => !lancado(x)).map(x => x.text + (x.qty ? ` (${x.qty})` : '')).slice(0, 120),
+    comprado:[...d.list.filter(lancado).map(x => x.text), ...d.expenses.flatMap(e => (e.items || []).map(i => i.name))].slice(0, 150),
+    dispensado:dispensados().slice(-60)};
+  let erro = null, grupos = [];
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 60000);
+  try {
+    const r = await lerIA('sugestoes', {contexto, signal:ctl.signal});
+    grupos = (Array.isArray(r?.grupos) ? r.grupos : []).slice(0, 4).map(g => ({motivo:String(g?.motivo || 'Para a viagem').slice(0, 60),
+      itens:(Array.isArray(g?.itens) ? g.itens : []).filter(i => typeof i?.nome === 'string' && i.nome.trim()).slice(0, 8)
+        .map(i => ({text:i.nome.trim().slice(0, 80), qty:String(i.qtd || '').trim().slice(0, 30)}))})).filter(g => g.itens.length);
+    if (!grupos.length) erro = 'Não veio nenhuma sugestão nova agora.';
+  } catch (e){
+    erro = e?.code === 'limite' ? 'Muitos pedidos seguidos. Espere um pouco e tente de novo.'
+      : e?.code === 'sem_chave' ? 'As sugestões do Claude não estão configuradas neste servidor.'
+      : !navigator.onLine ? 'Sem internet agora. As sugestões abaixo continuam funcionando.' : 'Não deu para sugerir agora. Tente de novo.';
+  } finally { clearTimeout(t); }
+  if (grupos.length) LS.set(k, JSON.stringify({grupos}));
+  if (iaSug.trip !== trip) return;
+  iaSug.lendo = false; iaSug.erro = erro;
+  if (screenName() === 'trip') render();
 }
 
 /* ----- adicionar ----- */
@@ -258,6 +296,27 @@ function adicionarCampo(){
   const itens = lerTexto(mk.text);
   if (itens.length){ mk.text = ''; const tx = document.getElementById('m-text'); if (tx) tx.value = ''; adicionar(itens, {people:mk.so ? [mkBy()] : null}); }
   document.getElementById('m-text')?.focus();
+}
+
+/* ----- completar o que está sendo digitado ----- */
+function linhaAtual(){
+  const tx = document.getElementById('m-text'), p = tx?.selectionStart ?? 0, ini = mk.text.lastIndexOf('\n', p - 1) + 1, f = mk.text.indexOf('\n', p);
+  return {ini, fim:f < 0 ? mk.text.length : f};
+}
+function completarPintar(){
+  const el = document.getElementById('m-comp'); if (!el) return;
+  const {ini, fim} = linhaAtual(), l = lerLinha(mk.text.slice(ini, fim)), q = l ? chave(l.text) : '';
+  const cand = q.length < 2 ? [] : [...CANON].filter(([k]) => k.startsWith(q)).sort((a, b) => a[0].length - b[0].length).map(([, n]) => n);
+  const ops = [...new Set(cand)].filter(n => chave(n) !== q).slice(0, 6);
+  el.hidden = !ops.length;
+  el.innerHTML = ops.map(n => `<span class="lchip"><button data-a="li-comp" data-v="${esc(n)}">${esc(n)}</button></span>`).join('');
+}
+function completar(nome){   // troca a linha pelo produto, mantém a quantidade e já abre a próxima
+  const {ini, fim} = linhaAtual(), qty = lerLinha(mk.text.slice(ini, fim))?.qty, tx = document.getElementById('m-text');
+  const linha = nome + (qty ? (/^\d+$/.test(qty) ? ` x${qty}` : ` ${qty}`) : ''), resto = mk.text.slice(fim);
+  mk.text = mk.text.slice(0, ini) + linha + (resto || '\n');
+  tx.value = mk.text; tx.focus(); const p = ini + linha.length + 1; tx.setSelectionRange(p, p);
+  campoMudou(); completarPintar();
 }
 
 /* ----- voz (reconhecimento de fala do próprio navegador) ----- */
@@ -380,7 +439,9 @@ document.addEventListener('click', ev => {
     case 'li-toggle': if (li){ const {expenseId, ...x} = li; listaPut([li.done ? {...x, done:false} : {...x, done:true}]); } break;
     case 'li-rm': if (li){ listaDel([li.id]); toast(`${li.text} saiu da lista`, {rotulo:'Desfazer', fn:() => listaPut([li])}); } break;
     case 'li-clear': listaDel(d.list.filter(lancado).map(x => x.id)); break;
-    case 'li-sug': adicionar([{text:v}]); break;
+    case 'li-sug': adicionar([{text:v, qty:el.dataset.q}]); break;
+    case 'li-ia': pedirSugestoes(); break;
+    case 'li-comp': completar(v); break;
     case 'li-sug-no': {
       const x = [...dispensados(), v];
       if (S.demo) S.demo.disp = x; else LS.set(dispKey(), JSON.stringify(x));
@@ -420,7 +481,7 @@ document.addEventListener('click', ev => {
 });
 document.addEventListener('input', ev => {
   const t = ev.target;
-  if (t.id === 'm-text'){ mk.text = t.value; campoMudou(); }
+  if (t.id === 'm-text'){ mk.text = t.value; campoMudou(); completarPintar(); }
   else if (ED?.kind === 'prontas' && t.dataset.lp){ ED.itens[+t.dataset.i][t.dataset.lp] = t.value; prontaBotao(); }
   else if (ED?.kind === 'item'){ if (t.id === 'li-text') ED.text = t.value; else if (t.id === 'li-qty') ED.qty = t.value; }
 });
