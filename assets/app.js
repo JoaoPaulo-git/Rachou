@@ -28,7 +28,8 @@ const nice = s => String(s || '').replace(/(^|\s)(\p{Ll})/gu, (m, a, b) => a + b
 const tripTitle = s => { s = String(s || '').trim(); return s ? s[0].toUpperCase() + s.slice(1) : ''; };   // nome da viagem: só a primeira letra
 const initials = name => { const w = String(name || '?').trim().split(/\s+/); return ((w[0]?.[0] || '?') + (w[1]?.[0] || '')).toUpperCase(); };
 const safeUrl = u => /^https:\/\/[^\s"'<>]+$/i.test(String(u || '').trim()) ? String(u).trim() : null;
-const LS = {get(k){ try { return localStorage.getItem(k); } catch { return null; } }, set(k, v){ try { localStorage.setItem(k, v); } catch {} }};
+const LS = {get(k){ try { return localStorage.getItem(k); } catch { return null; } }, set(k, v){ try { localStorage.setItem(k, v); } catch {} },
+  rm(k){ try { localStorage.removeItem(k); } catch {} }, keys(){ try { return Object.keys(localStorage); } catch { return []; } }};
 
 /* ---------- estado ---------- */
 const QS = new URLSearchParams(location.search);
@@ -185,8 +186,10 @@ async function write(rpc, args, localFn){
   const {data:res, error} = await S.sb.rpc(rpc, {p_trip:S.tripId, ...args});
   if (error || res === false){
     toast(res === false ? 'Você não participa mais desta viagem.' : 'Não foi possível salvar. Confira a conexão e tente de novo.');
-    await loadAll(); return false;
+    if (!await loadAll() && viagemGuardada()) render();   // sem rede: volta ao que estava salvo
+    return false;
   }
+  copiaMudar(S.tripId, args.p_col, args.p_id, args.p_data);
   ping();
   return true;
 }
@@ -206,25 +209,43 @@ function del(col, id){
 }
 async function loadAll(){
   if (!S.sb || !S.tripId || !S.user) return;
-  const id = S.tripId;
+  const id = S.tripId, ver = filaVer;
   const [L, M] = await Promise.all([S.sb.rpc('rachou_list', {p_trip:id}), S.sb.rpc('rachou_membros', {p_trip:id})]);
   if (S.tripId !== id) return;                       // trocou de viagem enquanto carregava
   if (L.error || M.error){
-    if ([L.error, M.error].some(e => e?.code === '42501')) S.noAccess = true;
-    else S.loadErr = true;
-    render(); return;
+    if ([L.error, M.error].some(e => e?.code === '42501')){ S.noAccess = true; LS.rm(copiaKey()); }
+    else if (!S.trip && !viagemGuardada()) S.loadErr = true;
+    render(); return false;
   }
-  const rows = L.data || [];
+  if (ver !== filaVer) return loadAll();             // a lista subiu no meio da leitura: busca de novo
+  const copia = {rows:L.data || [], members:M.data || []};
+  aplicarViagem(copia); LS.set(copiaKey(), JSON.stringify(copia));
+  S.slow = false; S.loadErr = false;
+  render(); return true;
+}
+function aplicarViagem({rows, members}){
   const by = c => rows.filter(r => r.col === c).map(r => ({id:r.id, ...r.data}));
   S.trip = rows.find(r => r.col === 'viagem')?.data || null;
   S.stay = rows.find(r => r.col === 'hospedagem')?.data || null;
-  S.expenses = by('despesas'); S.payments = by('pagamentos'); S.list = by('mercado');
+  S.expenses = by('despesas'); S.payments = by('pagamentos'); S.list = comFila(by('mercado'));
   S.perfis = Object.fromEntries(by('perfis').map(({id, ...p}) => [id, p]));
-  S.members = M.data || [];
+  S.members = members;
   const mine = S.members.find(m => m.eu);
   S.me = mine?.pessoa_id || null; S.role = mine?.papel || null;
-  S.slow = false; S.loadErr = false;
-  render();
+}
+// Última versão da viagem guardada no aparelho: abre na hora e também sem internet.
+const copiaKey = () => `rachou-copia:${S.user?.id}:${S.tripId}`;
+function copiaMudar(trip, col, id, body){   // acompanha cada gravação aceita, para a cópia nunca ficar atrás
+  const k = `rachou-copia:${S.user?.id}:${trip}`;
+  try {
+    const c = JSON.parse(LS.get(k)); if (!c?.rows) return;
+    c.rows = c.rows.filter(r => r.col !== col || r.id !== id);
+    if (body) c.rows.push({col, id, data:body});
+    LS.set(k, JSON.stringify(c));
+  } catch {}
+}
+function viagemGuardada(){
+  try { const c = JSON.parse(LS.get(copiaKey())); if (!c?.rows) return false; aplicarViagem(c); return !!S.trip; } catch { return false; }
 }
 // Avisa quem está com a viagem aberta que algo mudou (Supabase Realtime, canal da viagem).
 let channel = null;
@@ -256,7 +277,11 @@ const strip = o => { const {id, ...b} = o; return b; };
 const saveTrip = t => put('viagem', 'atual', t);
 
 let toastT;
-function toast(msg){ const t = document.getElementById('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 3200); }
+function toast(msg, acao){   // acao: {rotulo, fn}, ex.: "Desfazer"
+  const t = document.getElementById('toast'); t.textContent = msg; t.hidden = false;
+  if (acao){ const b = document.createElement('button'); b.textContent = acao.rotulo; b.onclick = () => { t.hidden = true; acao.fn(); }; t.append(b); }
+  clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, acao ? 6000 : 3200);
+}
 function copy(text, what){
   const done = () => toast(what + ' copiada');
   try {
@@ -317,6 +342,7 @@ const I = {
 
 /* ---------- render ---------- */
 function render(){
+  if (voz && (S.tab !== 'mercado' || screenName() !== 'trip')) vozParar(true);
   sharesCache.clear();
   const app = document.getElementById('app');
   const ae = document.activeElement, keep = ae && app.contains(ae) && ae.id ? {id:ae.id, v:ae.value, s:ae.selectionStart, e:ae.selectionEnd} : null;
@@ -525,33 +551,6 @@ function pairCard(p, i, detail, label, avk){
   </div>`;
 }
 
-/* ----- Mercado ----- */
-function mercado(){
-  const L = data().list.slice().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-  const pend = L.filter(x => !x.done), done = L.filter(x => x.done && !x.expenseId), launched = L.filter(x => x.expenseId);
-  const row = x => `<div class="li ${x.done ? 'done' : ''}">
-    <button class="check" aria-pressed="${!!x.done}" aria-label="${x.done ? 'Desmarcar' : 'Marcar como comprado'}" data-a="li-toggle" data-id="${esc(x.id)}">${x.done ? I.ok : ''}</button>
-    <span class="tx">${esc(x.text)}${x.qty ? ` <small>· ${esc(x.qty)}</small>` : ''}</span>
-    ${person(x.by) ? av(x.by, 's') : ''}
-    <button class="rmx" data-a="li-rm" data-id="${esc(x.id)}" aria-label="Remover item">×</button></div>`;
-  return `
-  <div class="section"><header><h2>Lista de mercado</h2><span class="muted small">qualquer um da turma pode adicionar</span></header>
-    <div class="card stack">
-      <div class="row">
-        <input class="in" id="m-text" placeholder="O que precisa comprar?" style="flex:2 1 200px">
-        <input class="in" id="m-qty" placeholder="Qtd. (opcional)" style="flex:1 1 110px">
-        <select class="in" id="m-by" style="flex:1 1 130px" aria-label="Quem pediu">${people().map(p => `<option value="${esc(p.id)}" ${p.id === me() ? 'selected' : ''}>${esc(pname(p.id))}</option>`).join('')}</select>
-        <button class="btn primary fit" data-a="li-add">Adicionar</button>
-      </div>
-      ${pend.length ? `<div>${pend.map(row).join('')}</div>` : `<span class="muted">Lista vazia por enquanto.</span>`}
-    </div></div>
-  ${done.length ? `<div class="section"><header><h2>Já comprados</h2><button class="btn sm primary" data-a="li-launch">Lançar como despesa</button></header>
-    <div class="card">${done.map(row).join('')}</div>
-    <p class="muted small" style="margin:0">"Lançar como despesa" abre uma conta com esses itens. Anexe o cupom ou digite os valores.</p></div>` : ''}
-  ${launched.length ? `<div class="section"><header><h2>Já lançados</h2><button class="btn sm ghost" data-a="li-clear">Limpar da lista</button></header>
-    <div class="card">${launched.map(row).join('')}</div></div>` : ''}`;
-}
-
 /* ----- Turma ----- */
 // Todo mundo da viagem organiza pessoas, casais, grupos e hospedagem; o perfil cada um edita o seu.
 function turma(){
@@ -711,6 +710,7 @@ function receiptBlock(inExp){
         : `<div><b>${esc(ED.store || (ED.produtos ? 'Fotos dos produtos' : 'Cupom anexado'))}</b></div><div class="note">${ED.items.length} itens${n > 1 ? ` · ${n} fotos` : ''}</div>
           ${ED.produtos && ED.items.some(it => !(it.price > 0)) ? `<div class="note">Claude reconheceu os produtos. Preencha o valor de cada um.</div>` : ''}`}
         ${ED.readErr ? `<div class="err">${esc(ED.readErr)}</div>` : ''}
+        ${ED.semDono?.length ? `<div class="err">Não achei no cupom: ${esc(ED.semDono.join('; '))}. Marque à mão quem consumiu.</div>` : ''}
         <div class="row" style="margin-top:6px;gap:6px">
           ${nf && canRead && !ED.reading ? `<button class="btn sm fit" data-a="ed-read">${ED.items.length ? 'Ler de novo' : 'Ler itens'}${nf > 1 ? ` (${nf} fotos)` : ''}</button>` : ''}
           ${ED.reading ? `<button class="btn sm fit" data-a="ed-stop">Parar</button>` : ''}
@@ -961,6 +961,7 @@ async function readReceipt(){
     }).filter(it => produtos ? it.name.trim() : it.price > 0);
     if (!items.length) throw {code:produtos ? 'nao_cupom' : 'no_items'};
     ed.items = items;
+    ed.semDono = donosDaLista(ed.soDe || [], items);
     ed.store = produtos ? '' : r.loja ? String(r.loja).slice(0, 60) : '';
     ed.produtos = produtos;
     if (!produtos && reais(r.total) > 0){ ed.total = reais(r.total); ed.totalTxt = moneyIn(ed.total); }
@@ -1016,10 +1017,8 @@ async function saveExpenseSheet(){
   const ok = await put('despesas', e.id, out);
   if (ED !== e) return;
   if (!ok){ e.saving = false; return renderSheet(); }
-  for (const lid of e.fromList || []){
-    const li = data().list.find(x => x.id === lid);
-    if (li) await put('mercado', lid, {...strip(li), expenseId:e.id});
-  }
+  const comprados = data().list.filter(x => (e.fromList || []).includes(x.id));
+  if (comprados.length) listaPut(comprados.map(x => ({...x, expenseId:e.id})));
   closeSheet(); toast(e.isNew ? 'Despesa lançada' : 'Despesa atualizada');
 }
 
@@ -1079,25 +1078,6 @@ document.addEventListener('click', async ev => {
       break;
     }
     case 'unpay': await del('pagamentos', el.dataset.id); break;
-
-    /* mercado */
-    case 'li-add': {
-      const tx = document.getElementById('m-text'), q = document.getElementById('m-qty'), by = document.getElementById('m-by');
-      const text = tx.value.trim(), qty = q.value.trim(); if (!text) { tx.focus(); return; }
-      tx.value = ''; q.value = '';
-      await put('mercado', uid(), {text:text.slice(0, 80), qty:qty.slice(0, 30), by:by.value, done:false, createdAt:Date.now()});
-      document.getElementById('m-text')?.focus(); break;
-    }
-    case 'li-toggle': { const li = d.list.find(x => x.id === el.dataset.id); if (li) await put('mercado', li.id, {...strip(li), done:!li.done}); break; }
-    case 'li-rm': await del('mercado', el.dataset.id); break;
-    case 'li-clear': for (const li of d.list.filter(x => x.expenseId)) await del('mercado', li.id); break;
-    case 'li-launch': {
-      const done = d.list.filter(x => x.done && !x.expenseId);
-      openExpense(null, {mode:'itens', title:'Mercado', fromList:done.map(x => x.id),
-        items:done.map(x => { const q = /^\d{1,3}$/.test(String(x.qty || '').trim()) ? +x.qty : 0;
-          return {id:uid(), name:x.text + (x.qty && !(q > 1) ? ' · ' + x.qty : ''), price:0, ...(q > 1 ? {qty:q, unit:0} : {}), people:people().map(p => p.id)}; })});
-      break;
-    }
 
     /* turma */
     case 'add-person': {
@@ -1263,7 +1243,6 @@ document.addEventListener('keydown', ev => {
   if (ev.key === 'Enter'){
     const id = ev.target.id;
     if (id === 't-newp') document.querySelector('[data-a="add-person"]')?.click();
-    if (id === 'm-text' || id === 'm-qty') document.querySelector('[data-a="li-add"]')?.click();
     if (id === 't-cname') document.querySelector('[data-a="add-circle"]')?.click();
     if (ev.target.dataset?.pix) ev.target.blur();
   }

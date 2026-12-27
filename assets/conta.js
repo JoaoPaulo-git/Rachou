@@ -300,18 +300,26 @@ async function signOut(){
   history.replaceState(null, '', '/');
 }
 function forceSignOut(msg){
+  apagarCopias();
   try { for (const k of Object.keys(localStorage)) if (/^sb-.*-auth-token/.test(k)) localStorage.removeItem(k); } catch {}
   if (msg) try { sessionStorage.setItem('rachou-aviso', msg); } catch {}
   location.replace('/');
 }
+
+// As cópias das viagens guardadas para abrir sem internet saem do aparelho junto com a conta.
+function apagarCopias(){ for (const k in filaMem) delete filaMem[k]; for (const k of LS.keys()) if (k.startsWith('rachou-copia:') || k.startsWith('rachou-fila:')) LS.rm(k); }
 
 /* ---------- viagens ---------- */
 async function loadTrips(){
   if (!S.sb || !S.user) return;
   const {data:rows, error} = await S.sb.rpc('rachou_minhas_viagens');
   S.tripsErr = !!error;
-  if (!error) S.trips = rows || [];
-  else if (S.trips === null) S.trips = [];
+  const k = `rachou-copia:${S.user.id}:viagens`;
+  if (!error){ S.trips = rows || []; LS.set(k, JSON.stringify(S.trips)); }
+  else if (S.trips === null){
+    try { S.trips = JSON.parse(LS.get(k)) || []; } catch { S.trips = []; }
+    if (S.trips.length) S.tripsErr = false;            // sem internet: mostra as viagens da última vez
+  }
   if (screenName() === 'home') render();
 }
 function resetTrip(){
@@ -323,6 +331,7 @@ async function openTrip(id, push = true){
   closeSheet(); resetTrip();
   S.demo = null; S.tripId = id; S.tab = 'inicio';
   if (push) history.pushState(null, '', '?v=' + id);
+  viagemGuardada();
   render(); window.scrollTo(0, 0);
   const timer = setTimeout(() => { if (!S.trip && S.tripId === id){ S.slow = true; render(); } }, 10000);
   await loadAll();
@@ -504,11 +513,14 @@ addEventListener('popstate', () => {
 // A sessão do Supabase fica guardada no aparelho; quem já entrou cai direto nas viagens.
 async function onAuth(event, session){
   if (event === 'PASSWORD_RECOVERY') S.recovery = true;
+  if (!session && event !== 'SIGNED_OUT' && S.user && S.semRede) return;   // sem internet não dá para renovar a sessão: segue com a guardada
+  if (session) S.semRede = false;
   S.user = session?.user || null;
   const key = S.user?.id || 'anon';
-  if (key === S.authKey){ render(); return; }        // renovação de token, nome atualizado etc.
+  if (key === S.authKey){ filaEnviar(); render(); return; }        // renovação de token, nome atualizado etc.
   S.authKey = key; S.booted = true;
   if (!S.user){
+    if (event === 'SIGNED_OUT') apagarCopias();
     resetTrip(); S.trips = null; S.tripId = null; S.demo = null; closeSheet();
     render(); return;
   }
@@ -520,8 +532,19 @@ async function onAuth(event, session){
   Object.assign(S.auth, {senha:'', err:null, msg:null, busy:false, mode:'entrar'});
   const convite = pendingInvite.get();
   if (convite && !S.recovery){ pendingInvite.set(null); loadTrips(); render(); await joinWithCode(convite); return; }
+  filaEnviar();
   if (S.tripId){ loadTrips(); openTrip(S.tripId, false); }
   else goHome(false);
+}
+// Sem internet, a sessão vencida não se renova: entra com a conta guardada para mostrar as cópias do aparelho.
+function abrirSemRede(){
+  if (navigator.onLine) return;
+  try {
+    const k = LS.keys().find(x => /^sb-.*-auth-token$/.test(x)), u = k && JSON.parse(LS.get(k))?.user;
+    if (!u?.id) return;
+    S.semRede = true; S.user = u; S.authKey = u.id; S.booted = true;
+    if (S.tripId){ loadTrips(); openTrip(S.tripId, false); } else goHome(false);
+  } catch {}
 }
 async function init(){
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -536,6 +559,7 @@ async function init(){
   const url = cfg?.supabaseUrl || SUPABASE_URL, key = cfg?.supabaseAnonKey || SUPABASE_KEY;
   if (!url || !key || !window.supabase){ S.booted = true; render(); return; }
   S.sb = window.supabase.createClient(url, key, {auth:{persistSession:true, autoRefreshToken:true, detectSessionInUrl:true}});
+  abrirSemRede();
   // O callback não pode esperar outras chamadas do Supabase (trava o cliente): roda no próximo tique.
   S.sb.auth.onAuthStateChange((event, session) => setTimeout(() => onAuth(event, session), 0));
   // Ao voltar para o app (ex.: depois de abrir o banco), busca o que mudou.
