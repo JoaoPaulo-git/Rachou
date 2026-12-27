@@ -7,7 +7,7 @@ Racha as contas da viagem com a turma, sem fazer conta na fila do caixa.
 - **Quem deve a quem**, compra por compra, com as compensações entre duas pessoas; ou o modo "Menos Pix".
 - **Chave Pix** de cada um, pronta para copiar e colar no banco.
 - **Hospedagem** no início: check-in, endereço, código, Wi-Fi, valor por casal. O Claude preenche a partir do e-mail de confirmação ou de um print.
-- **Lista de mercado** compartilhada, que vira despesa com um toque.
+- **Lista de mercado** compartilhada, que vira despesa com um toque: vários itens de uma vez (digitando ou por voz), listas prontas, lembretes do que costuma ser esquecido, "para quem é" cada item, e funciona sem internet.
 - **Casais e grupos** (ex.: "Amigos") para marcar participantes rápido.
 
 - **Conta para cada pessoa:** login com e-mail e senha (ou Google). Cada um vê todas as suas viagens em **Minhas viagens**, cria quantas quiser e entra nas da turma com um código.
@@ -17,7 +17,8 @@ Racha as contas da viagem com a turma, sem fazer conta na fila do caixa.
 | Parte | Onde roda |
 |---|---|
 | `index.html` | A página do app (sem build). |
-| `assets/app.js`, `assets/app.css` | Dentro da viagem: despesas, cupom, acertos, mercado, turma. |
+| `assets/app.js`, `assets/app.css` | Dentro da viagem: despesas, cupom, acertos, turma. |
+| `assets/mercado.js` | Lista de mercado: digitação e voz, listas prontas, lembretes e a fila que espera a internet voltar. |
 | `assets/conta.js` | Login, "Minhas viagens", criar viagem, entrar com código, convidar e a inicialização. |
 | `assets/icon.svg` (+ PNGs) e `manifest.webmanifest` | Ícone do app e instalação na tela inicial do celular. |
 | `api/config.js` | Função do Vercel que entrega a URL e a chave pública do Supabase e diz se a leitura pelo Claude e o login com Google estão ligados. |

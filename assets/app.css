@@ -67,7 +67,7 @@ h1.brand.big{font-size:clamp(26px,6.5vw,36px)}
 .seg button{border:0;background:transparent;border-radius:7px;padding:6px 12px;font-weight:700;font-size:13.5px;color:var(--muted);cursor:pointer}
 .seg button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:var(--shadow)}
 .seg button:disabled{opacity:.4;cursor:not-allowed}
-label.f{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:700;color:var(--muted);min-width:0}
+label.f,div.f{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:700;color:var(--muted);min-width:0}
 .in{width:100%;border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:9px 11px;font-size:15px;color:var(--ink);font-weight:500}
 .in:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:transparent}
 .row{display:flex;gap:10px;flex-wrap:wrap}
@@ -170,6 +170,34 @@ label.f{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:70
 .li.done .tx{color:var(--muted);text-decoration:line-through}
 .check{width:26px;height:26px;border-radius:8px;border:2px solid var(--line);background:var(--surface);cursor:pointer;display:grid;place-items:center;flex:none;padding:0;color:var(--on-accent)}
 .check[aria-pressed="true"]{background:var(--pos);border-color:var(--pos)}
+.check{position:relative}
+.check::after{content:"";position:absolute;inset:-10px -8px}
+.li button.tx{background:none;border:0;padding:4px 0;text-align:left;cursor:pointer}
+.li .tx .so{display:block}
+.li.off .lpnome .in{color:var(--muted);text-decoration:line-through}
+.lpnome{flex:1;min-width:0}
+.li .lpq{flex:0 0 92px;width:92px}
+.lphead{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.lpgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.lpcard{display:flex;flex-direction:column;gap:4px;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;cursor:pointer}
+.lpcard:hover{border-color:var(--accent)}
+.lpcard .em{font-size:28px;line-height:1.1}
+.lpcard b{font-size:15.5px}
+.lpcard small{color:var(--muted);font-size:12.5px;line-height:1.35}
+.mkopts > *{flex:1 1 130px;min-width:0}
+textarea.in#m-text{resize:none;font-size:16px;line-height:1.5}
+.vozst{display:flex;align-items:center;gap:8px;color:var(--muted);font-weight:600;font-size:14px}
+.vozst i{width:10px;height:10px;border-radius:50%;background:var(--neg);flex:none;animation:voz 1s ease-in-out infinite alternate}
+@keyframes voz{to{opacity:.25}}
+@media (prefers-reduced-motion:reduce){ .vozst i{animation:none} }
+.lemb{display:flex;flex-direction:column;gap:6px;min-width:0}
+.lrow{display:flex;gap:8px;overflow-x:auto;margin-inline:-16px;padding:2px 16px 6px;scrollbar-width:none}
+.lrow::-webkit-scrollbar{display:none}
+.lchip{display:inline-flex;flex:none;background:var(--surface);border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.lchip button{background:none;border:0;cursor:pointer;font-weight:700;font-size:14px;padding:9px 4px 9px 13px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.lchip b{color:var(--accent);font-size:17px;line-height:1}
+.lchip .nao{color:var(--muted);padding:9px 12px 9px 8px;font-size:16px}
+.toast button{background:none;border:0;color:var(--sun);font-weight:800;cursor:pointer;padding:0 0 0 14px}
 .rmx{background:none;border:0;color:var(--muted);cursor:pointer;font-size:20px;padding:2px 6px;line-height:1}
 
 /* turma */
