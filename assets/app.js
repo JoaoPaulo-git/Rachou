@@ -260,9 +260,9 @@ async function uploadPhoto(blob){
 async function blobToB64(blob){
   return new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = fail; r.readAsDataURL(blob); });
 }
-// Leitura de cupom ou reserva: a função /api/ler chama o Claude no servidor.
-async function lerIA(kind, {image, images, text, signal}){
-  const body = {trip:S.tripId, kind, text:text || undefined};
+// Leitura de cupom ou reserva e sugestões do mercado: a função /api/ler chama o Claude no servidor.
+async function lerIA(kind, {image, images, text, contexto, signal}){
+  const body = {trip:S.tripId, kind, text:text || undefined, contexto};
   const b64 = async b => ({media_type:b.type || 'image/jpeg', data:await blobToB64(b)});
   if (images) body.images = await Promise.all(images.map(b64));
   else if (image) body.image = await b64(image);
